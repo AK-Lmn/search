@@ -2,7 +2,7 @@
 
 Search the web and the map in one box. A Cloudflare Worker with no database, no keys and no dependencies.
 
-- Web results: Wikipedia, Hacker News, GitHub, Stack Overflow, arXiv and DuckDuckGo, ranked with bm25 (`src/web.js`, taken from chat.flisk.si).
+- Web results: our own SearXNG ([flisk-sh/searx](https://github.com/flisk-sh/searx), when `SEARXNG_URL` and the `SEARXNG_TOKEN` secret are set), Wikipedia, Hacker News, GitHub, Stack Overflow, arXiv and DuckDuckGo, ranked with bm25 (`src/web.js`, taken from chat.flisk.si). DuckDuckGo, Google and Bing block Cloudflare, so without SearXNG the general web results are thin.
 - Places: [Photon](https://photon.komoot.io), the free OpenStreetMap geocoder (`src/places.js`). Each place links to maps.flisk.si.
 - Advanced search: the sparkle icon opens `chat.flisk.si/?mode=search&q=…`.
 - `/embed` is the mini search bar on maps.flisk.si. Only `MAPS_ORIGIN` may frame it, and it sends picked places only to that origin.

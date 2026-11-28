@@ -66,8 +66,20 @@ const json = async (fetch, url, init) => {
   return r.ok ? r.json().catch(() => null) : null;
 };
 
-// Each source: (query, fetch) -> [{ title, url, snippet }]. A source that fails or is blocked just returns nothing.
+// searx.flisk.si (flisk-sh/searx): our own SearXNG, off Cloudflare, so Google, Bing and DuckDuckGo answer it.
+// Used only when the Worker has SEARXNG_URL and SEARXNG_TOKEN; without them search works as before.
+export const searxFrom = (env = {}) => {
+  const url = String(env.SEARXNG_URL || '').replace(/\/+$/, '');
+  return /^(https:\/\/[^/]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)/.test(url) && env.SEARXNG_TOKEN ? { url, token: String(env.SEARXNG_TOKEN) } : null;
+};
+
+// Each source: (query, fetch, searx) -> [{ title, url, snippet }]. A source that fails or is blocked just returns nothing.
 const SOURCES = {
+  searxng: async (q, fetch, searx) => {
+    if (!searx) return [];
+    const j = await json(fetch, `${searx.url}/search?format=json&safesearch=1&q=${encodeURIComponent(q)}`, { headers: { authorization: `Bearer ${searx.token}` } });
+    return (j?.results || []).slice(0, MAX_RESULTS * 2).map((x) => ({ title: text(x.title, 120), url: safeUrl(x.url), snippet: text(x.content, 300) }));
+  },
   wikipedia: async (q, fetch) => {
     const j = await json(fetch, `https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=${MAX_RESULTS}&srsearch=${encodeURIComponent(q)}`);
     return (j?.query?.search || []).map((x) => ({ title: text(x.title, 120), url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(x.title).replace(/ /g, '_'))}`, snippet: text(x.snippet, 300) })).filter((x) => relevant(q, x)); // it always answers with its closest page, even a wrong one
@@ -101,7 +113,7 @@ const SOURCES = {
   },
 };
 // A small prior for how much to trust a source when two results score the same.
-const PRIOR = { wikipedia: 0.3, github: 0.1, stackoverflow: 0.1, hackernews: 0, arxiv: 0, duckduckgo: 0.4 };
+const PRIOR = { searxng: 0.5, wikipedia: 0.3, github: 0.1, stackoverflow: 0.1, hackernews: 0, arxiv: 0, duckduckgo: 0.4 };
 
 const tokens = (s) => String(s ?? '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
 
@@ -135,7 +147,7 @@ const sameUrl = (u) => String(u).toLowerCase().replace(/^https?:\/\/(www\.)?/, '
 
 // ---- cache: the Cache API of the Worker's data centre (free, no binding, nothing to create) ----
 const CACHE_SECONDS = 3600;
-const cacheKey = (q) => new Request(`https://search.flisk.si/cache/web/v1?q=${encodeURIComponent(q.toLowerCase())}`);
+const cacheKey = (q) => new Request(`https://search.flisk.si/cache/web/v2?q=${encodeURIComponent(q.toLowerCase())}`);
 async function cacheGet(cache, q) {
   try {
     const hit = await cache?.match(cacheKey(q));
@@ -151,14 +163,14 @@ async function cachePut(cache, q, results) {
 }
 
 // Returns { results: [{ title, url, snippet, source }] } or { error }. `cache` defaults to the data centre's Cache API.
-export async function searchWeb(query, { fetch = globalThis.fetch, only = null, cache = globalThis.caches?.default } = {}) {
+export async function searchWeb(query, { fetch = globalThis.fetch, only = null, cache = globalThis.caches?.default, searx = null } = {}) {
   const q = cleanQuery(query);
   if (!q) return { error: 'the search needs words to look for' };
   const saved = await cacheGet(cache, q);
   if (saved?.length) return { results: saved, cached: true };
   const timed = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
   const names = (only || Object.keys(SOURCES)).filter((n) => SOURCES[n]);
-  const live = await Promise.all(names.map((n) => SOURCES[n](q, timed).then((rs) => rs.filter((x) => x.url && x.title).map((x) => ({ ...x, source: n }))).catch(() => [])));
+  const live = await Promise.all(names.map((n) => SOURCES[n](q, timed, searx).then((rs) => rs.filter((x) => x.url && x.title).map((x) => ({ ...x, source: n }))).catch(() => [])));
   const seen = new Set();
   // Unlike chat.flisk.si, every source must be on topic here: from Cloudflare, DuckDuckGo often answers nothing, and
   // then arXiv papers matching one word ("roller coaster permutations" for "alpine coaster landgraaf") were all that was left.

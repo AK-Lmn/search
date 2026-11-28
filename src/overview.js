@@ -68,9 +68,9 @@ export function pieceOf(line) {
 }
 
 const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
-const cacheKey = (q) => new Request(`https://search.flisk.si/cache/overview/v2?q=${encodeURIComponent(q.toLowerCase())}`);
+const cacheKey = (q) => new Request(`https://search.flisk.si/cache/overview/v3?q=${encodeURIComponent(q.toLowerCase())}`);
 
-export function overviewResponse(query, env = {}, { fetch = globalThis.fetch, cache = globalThis.caches?.default, waitUntil = () => {} } = {}) {
+export function overviewResponse(query, env = {}, { fetch = globalThis.fetch, cache = globalThis.caches?.default, waitUntil = () => {}, searx = null } = {}) {
   const q = cleanQuery(query);
   const enc = new TextEncoder();
   const { readable, writable } = new TransformStream();
@@ -89,11 +89,11 @@ export function overviewResponse(query, env = {}, { fetch = globalThis.fetch, ca
       }
       if (!env.AI?.run) return send('error', { message: 'The AI overview is not available here.' });
       await send('step', { text: 'Searching the web' });
-      const [webR, places] = await Promise.all([searchWeb(q, { fetch, cache }).catch(() => ({})), searchPlaces(q, { fetch, cache }).catch(() => [])]);
+      const [webR, places] = await Promise.all([searchWeb(q, { fetch, cache, searx }).catch(() => ({})), searchPlaces(q, { fetch, cache }).catch(() => [])]);
       const web = webR.results || [];
       if (!web.length && !places.length) return send('error', { message: 'Nothing to base an overview on.' });
       const p0 = places[0];
-      const about = p0 ? await placeDetails({ osm: p0.osm, name: p0.name, town: p0.town, lat: p0.lat, lon: p0.lon }, { fetch, cache }).catch(() => null) : null;
+      const about = p0 ? await placeDetails({ osm: p0.osm, name: p0.name, town: p0.town, lat: p0.lat, lon: p0.lon }, { fetch, cache, searx }).catch(() => null) : null;
       const { sources, messages } = buildPrompt(q, web, places, about);
       await send('step', { text: `Reading ${sources.length} source${sources.length === 1 ? '' : 's'}` });
       await send('sources', sources.map(({ text, place, ...s }) => ({ ...s, ...(place ? { lat: place.lat, lon: place.lon } : {}) })));
