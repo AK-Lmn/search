@@ -1,0 +1,237 @@
+// Places for search.flisk.si and maps.flisk.si: Photon (photon.komoot.io), the free OpenStreetMap geocoder.
+// No key, no account. Answers are kept for a day in the Cache API so a repeated search costs Photon nothing.
+
+export const MAX_PLACES = 6;
+const PHOTON = 'https://photon.komoot.io';
+const UA = { 'user-agent': 'flisk-search/1.0 (+https://search.flisk.si)', accept: 'application/json' };
+const TIMEOUT_MS = 4000;
+const CACHE_SECONDS = 86400;
+
+const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+
+// A coordinate the page can trust: a finite number in range, rounded to about 1 m.
+export const coord = (v, max) => {
+  const n = Number(v);
+  return Number.isFinite(n) && Math.abs(n) <= max && String(v ?? '').trim() !== '' ? Math.round(n * 1e5) / 1e5 : null;
+};
+
+// "cafe" -> "Cafe", "fast_food" -> "Fast food". Photon's osm_value is the kind of place.
+const kindOf = (p) => {
+  const v = String(p.osm_value || p.type || '').replace(/_/g, ' ');
+  if (!v || v === 'yes') return clip(String(p.osm_key || 'place').replace(/_/g, ' '), 40);
+  return clip(v.charAt(0).toUpperCase() + v.slice(1), 40);
+};
+
+// One Photon feature -> { name, address, kind, lat, lon, osm }.
+export function toPlace(f) {
+  const p = f?.properties || {};
+  const [lon, lat] = f?.geometry?.coordinates || [];
+  const la = coord(lat, 90);
+  const lo = coord(lon, 180);
+  if (la == null || lo == null) return null;
+  const street = [p.street, p.housenumber].filter(Boolean).join(' ');
+  const town = [p.postcode, p.city || p.town || p.village || p.district].filter(Boolean).join(' ');
+  const name = clip(p.name || street || town || p.state || p.country, 120);
+  if (!name) return null;
+  const address = clip([street !== name ? street : '', town !== name ? town : '', p.country !== name ? p.country : ''].filter(Boolean).join(', '), 200);
+  const osm = /^[NWR]$/.test(p.osm_type) && /^\d+$/.test(String(p.osm_id)) ? `${p.osm_type}${p.osm_id}` : '';
+  return { name, address, kind: kindOf(p), lat: la, lon: lo, osm, tag: `${p.osm_key || ''}=${p.osm_value || ''}`, town: clip(p.city || p.town || p.village || '', 80) };
+}
+
+export function parsePhoton(j, max = MAX_PLACES) {
+  const seen = new Set();
+  const out = [];
+  for (const f of j?.features || []) {
+    const pl = toPlace(f);
+    if (!pl) continue;
+    const k = `${pl.name}|${pl.lat.toFixed(3)}|${pl.lon.toFixed(3)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(pl);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+export const publicPlace = ({ tag, town, ...p }) => p;
+
+// ---- understanding the query ----
+const fold = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const squash = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, '');
+
+// Country names people type -> ISO code. English names come from Intl; the rest are the names in the country's own
+// language and short forms. "Snow World netherlands" must search NL, not look for a place called "netherlands".
+const ALIASES = {
+  holland: 'NL', nederland: 'NL', 'the netherlands': 'NL', uk: 'GB', 'great britain': 'GB', britain: 'GB', england: 'GB', scotland: 'GB', wales: 'GB',
+  usa: 'US', us: 'US', america: 'US', 'united states of america': 'US', deutschland: 'DE', espana: 'ES', italia: 'IT', osterreich: 'AT', schweiz: 'CH',
+  suisse: 'CH', svizzera: 'CH', slovenija: 'SI', hrvatska: 'HR', srbija: 'RS', polska: 'PL', cesko: 'CZ', czechia: 'CZ', slovensko: 'SK', belgie: 'BE',
+  belgique: 'BE', sverige: 'SE', norge: 'NO', danmark: 'DK', suomi: 'FI', magyarorszag: 'HU', ukraina: 'UA', 'україна': 'UA', 'россия': 'RU',
+  turkiye: 'TR', ellada: 'GR', 'ελλαδα': 'GR', portugal: 'PT', eire: 'IE', 'nippon': 'JP', 'nihon': 'JP', 'uae': 'AE',
+};
+let COUNTRIES = null;
+function countries() {
+  if (COUNTRIES) return COUNTRIES;
+  COUNTRIES = new Map(Object.entries(ALIASES).map(([k, v]) => [fold(k), v]));
+  try {
+    const dn = new Intl.DisplayNames(['en'], { type: 'region' });
+    const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    for (const a of A) for (const b of A) {
+      const code = a + b;
+      const name = dn.of(code);
+      if (name && name !== code && !/unknown/i.test(name)) COUNTRIES.set(fold(name), code);
+    }
+  } catch {}
+  return COUNTRIES;
+}
+
+// "Snow World netherlands" -> { query: 'Snow World', country: 'NL' }. The country may lead or end the query, with "in".
+export function splitCountry(q) {
+  const words = String(q).trim().split(/\s+/);
+  const map = countries();
+  for (let n = Math.min(4, words.length - 1); n >= 1; n--) {
+    const tail = fold(words.slice(-n).join(' ').replace(/^[,(]+|[,.)]+$/g, ''));
+    if (map.has(tail)) return { query: words.slice(0, -n).join(' ').replace(/[\s,]+(in)?$/i, '').trim(), country: map.get(tail) };
+    const head = fold(words.slice(0, n).join(' ').replace(/[,:]+$/g, ''));
+    if (map.has(head)) return { query: words.slice(n).join(' ').trim(), country: map.get(head) };
+  }
+  return { query: String(q).trim(), country: '' };
+}
+
+// Brand names are often one word on the map: "Snow World" is "SnowWorld", "Mc Donalds" is "McDonalds". The brand
+// usually leads, so the first two words are joined and the rest (a town) stays: "Snow World rucphen" -> "SnowWorld rucphen".
+export function joined(q) {
+  const w = String(q).trim().split(/\s+/);
+  if (w.length < 2 || w.length > 5 || !/^\p{L}{2,}$/u.test(w[0]) || !/^\p{L}{2,}$/u.test(w[1])) return '';
+  return [w[0] + w[1], ...w.slice(2)].join(' ');
+}
+
+// Bus stops, platforms, car parks and service roads take a venue's name; the venue should come first.
+const MINOR = /^(highway=(bus_stop|platform|service|footway|path|track|cycleway|steps|pedestrian)|railway=(stop|platform|halt|tram_stop|subway_entrance)|public_transport=.*|amenity=(parking|parking_entrance|parking_space|bicycle_parking|motorcycle_parking)|entrance=.*)$/;
+const STREETISH = /\b(street|st|road|rd|avenue|ave|ulica|cesta|straat|weg|strasse|straße|rue|via|calle)\b/i;
+
+export function rankPlaces(q, places) {
+  const sq = squash(q);
+  const wantsStreet = STREETISH.test(q);
+  const score = (p, i) => {
+    const n = squash(p.name);
+    let s = -i * 0.1; // Photon's own order breaks ties
+    if (n === sq) s += 3;
+    else if (n.startsWith(sq) || n.includes(sq)) s += 2;
+    else if (sq.includes(n) && n.length >= 4) s += 1;
+    if (MINOR.test(p.tag) && !wantsStreet) s -= 4;
+    if (/^(leisure|tourism|amenity|shop|historic|place|building|natural)=/.test(p.tag)) s += 0.5;
+    return s;
+  };
+  const seen = new Set();
+  return places
+    .map((p, i) => ({ p, s: score(p, i) }))
+    .sort((a, b) => b.s - a.s)
+    .map((x) => x.p)
+    .filter((p) => {
+      const k = `${squash(p.name)}|${squash(p.town)}|${MINOR.test(p.tag)}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+}
+
+async function cached(cache, key, make) {
+  const req = new Request(key);
+  try {
+    const hit = await cache?.match(req);
+    if (hit) return await hit.json();
+  } catch {}
+  const value = await make();
+  if (value.length) {
+    try {
+      await cache?.put(req, new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${CACHE_SECONDS}` } }));
+    } catch {}
+  }
+  return value;
+}
+
+// null means the service failed (down, slow, or rate-limiting us), not "nothing found".
+const getJson = async (fetch, url) => {
+  try {
+    const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+};
+const photon = getJson;
+
+// Nominatim (OpenStreetMap's own geocoder) is the fallback when Photon fails. Its rule is at most one request a second,
+// so it gets one request per search, never the variants. geocodejson -> the same shape Photon answers with.
+const NOMINATIM = 'https://nominatim.openstreetmap.org';
+const OSM_TYPE = { node: 'N', way: 'W', relation: 'R' };
+export const fromNominatim = (j) =>
+  j && {
+    features: (j.features || []).map((f) => {
+      const g = f?.properties?.geocoding || {};
+      return { type: 'Feature', geometry: f.geometry, properties: { ...g, osm_type: OSM_TYPE[g.osm_type] || g.osm_type, countrycode: String(g.country_code || '').toUpperCase() } };
+    }),
+  };
+const nominatim = async (fetch, path) => fromNominatim(await getJson(fetch, `${NOMINATIM}${path}${path.includes('?') ? '&' : '?'}format=geocodejson&addressdetails=1&accept-language=en`));
+
+// Places matching `q`, nearest to (lat, lon) first when the map gives a centre (rounded to ~1 km for the cache key).
+// A country in the words becomes Photon's countrycode filter, and "Snow World" is also asked as "SnowWorld".
+export async function searchPlaces(q, { lat = null, lon = null, limit = MAX_PLACES, fetch = globalThis.fetch, cache = globalThis.caches?.default, nominatimGap = 1100 } = {}) {
+  const raw = clip(q, 200);
+  if (!raw) return [];
+  const { query, country } = splitCountry(raw);
+  const words = query || raw;
+  const near = lat != null && lon != null ? `&lat=${lat.toFixed(2)}&lon=${lon.toFixed(2)}` : '';
+  let down = false;
+  const ask = (text, cc) => {
+    const url = `${PHOTON}/api/?lang=en&limit=15&q=${encodeURIComponent(text)}${cc ? `&countrycode=${cc}` : ''}${near}`;
+    return cached(cache, `https://search.flisk.si/cache/places/v2?${url.split('?')[1].toLowerCase()}`, async () => {
+      const j = await photon(fetch, url);
+      if (!j) down = true;
+      return parsePhoton(j, 15);
+    });
+  };
+  const variants = [words, joined(words)].filter(Boolean);
+  let found = (await Promise.all(variants.map((v) => ask(v, country)))).flat();
+  if (!found.length && country && !down) found = await ask(raw, ''); // the "country" was part of a name after all
+  if (!found.length && down) {
+    const viaNominatim = (text) => {
+      const path = `/search?limit=10&q=${encodeURIComponent(text)}${country ? `&countrycodes=${country.toLowerCase()}` : ''}`;
+      return cached(cache, `https://search.flisk.si/cache/nominatim/v1?${path.split('?')[1].toLowerCase()}`, async () => parsePhoton(await nominatim(fetch, path), 10));
+    };
+    const wait = () => new Promise((r) => setTimeout(r, nominatimGap)); // its rule: at most one request a second
+    found = await viaNominatim(words);
+    if (!found.length && joined(words)) {
+      await wait();
+      found = await viaNominatim(joined(words));
+    }
+    // Nominatim matches whole names only: "SnowWorld" finds the car park called "Snowworld" in Landgraaf, not the
+    // venue "SnowWorld Landgraaf". When only such minor places came back, their towns say where to look again.
+    if (found.length && found.every((p) => MINOR.test(p.tag) || p.tag === 'highway=service')) {
+      const towns = [...new Map(found.filter((p) => p.town).map((p) => [squash(p.town), p.town])).values()].slice(0, 2);
+      for (const town of towns) {
+        await wait();
+        found = found.concat(await viaNominatim(`${joined(words) || words} ${town}`));
+      }
+    }
+  }
+  return rankPlaces(words, found).slice(0, limit).map(publicPlace);
+}
+
+// What is at this point: the nearest named place.
+export async function reversePlace(lat, lon, { fetch = globalThis.fetch, cache = globalThis.caches?.default } = {}) {
+  if (lat == null || lon == null) return null;
+  const url = `${PHOTON}/reverse?lang=en&limit=1&lat=${lat}&lon=${lon}`;
+  const [pl] = await cached(cache, `https://search.flisk.si/cache/reverse/v2?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, async () =>
+    parsePhoton((await photon(fetch, url)) || (await nominatim(fetch, `/reverse?lat=${lat}&lon=${lon}&zoom=18`)), 1));
+  return pl ? publicPlace(pl) : null;
+}
+
+// Web Mercator tile maths, for the small map preview on the results page (one OpenStreetMap tile, pin placed exactly).
+export function tileFor(lat, lon, z) {
+  const n = 2 ** z;
+  const x = ((lon + 180) / 360) * n;
+  const r = (lat * Math.PI) / 180;
+  const y = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n;
+  return { z, x: Math.floor(x), y: Math.floor(y), px: Math.round((x % 1) * 256), py: Math.round((y % 1) * 256) };
+}

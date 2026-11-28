@@ -1,0 +1,16 @@
+# search.flisk.si
+
+Search the web and the map in one box. A Cloudflare Worker with no database, no keys and no dependencies.
+
+- Web results: Wikipedia, Hacker News, GitHub, Stack Overflow, arXiv and DuckDuckGo, ranked with bm25 (`src/web.js`, taken from chat.flisk.si).
+- Places: [Photon](https://photon.komoot.io), the free OpenStreetMap geocoder (`src/places.js`). Each place links to maps.flisk.si.
+- Advanced search: the sparkle icon opens `chat.flisk.si/?mode=search&q=…`.
+- `/embed` is the mini search bar on maps.flisk.si. Only `MAPS_ORIGIN` may frame it, and it sends picked places only to that origin.
+
+API: `/api/search?q=`, `/api/places?q=&lat=&lon=`, `/api/reverse?lat=&lon=` (public JSON, CORS open).
+
+```bash
+bun test
+bun run dev        # http://localhost:8798, expects maps on :8797
+bun run check      # wrangler dry-run bundle
+```

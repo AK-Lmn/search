@@ -1,0 +1,84 @@
+// search.flisk.si: search the web and the map in one box.
+//   GET /                 home, or results with ?q= (&tab=all|places|web)
+//   GET /embed            the mini search bar that maps.flisk.si puts on its map (framed only by MAPS_ORIGIN)
+//   GET /api/search       { q, web, places }       web + places
+//   GET /api/places       { q, places }            places only (fast, for typing)
+//   GET /api/reverse      { place }                what is at ?lat=&lon=
+// No database, no keys: free public sources, answers cached in the Cache API.
+import { searchWeb, cleanQuery } from './web.js';
+import { searchPlaces, reversePlace, coord, tileFor } from './places.js';
+import { homePage, resultsPage, embedPage } from './page.js';
+
+const origins = (env) => ({
+  self: String(env.PUBLIC_ORIGIN || 'https://search.flisk.si').replace(/\/+$/, ''),
+  maps: String(env.MAPS_ORIGIN || 'https://maps.flisk.si').replace(/\/+$/, ''),
+  chat: String(env.CHAT_ORIGIN || 'https://chat.flisk.si').replace(/\/+$/, ''),
+});
+
+export const csp = ({ framedBy = "'none'" } = {}) =>
+  [
+    "default-src 'none'",
+    "style-src 'unsafe-inline' https://fonts.googleapis.com",
+    'font-src https://fonts.gstatic.com',
+    "script-src 'unsafe-inline' https://flisk.si https://flisk.sh",
+    "img-src 'self' data: https://flisk.si https://icons.duckduckgo.com https://tile.openstreetmap.org",
+    "connect-src 'self' https://analytics.flisk.si https://flisk.sh",
+    "form-action 'self'",
+    `frame-ancestors ${framedBy}`,
+    "base-uri 'none'",
+  ].join('; ');
+
+const BASE_HEADERS = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin' };
+
+export const html = (body, { status = 200, framedBy, cacheSeconds = 0 } = {}) =>
+  new Response(body, {
+    status,
+    headers: { ...BASE_HEADERS, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp({ framedBy }), 'cache-control': cacheSeconds ? `public, max-age=${cacheSeconds}` : 'no-store' },
+  });
+
+// Public data and no cookies, so any page may read it.
+export const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': status === 200 ? 'public, max-age=300' : 'no-store' } });
+
+const near = (url) => ({ lat: coord(url.searchParams.get('lat'), 90), lon: coord(url.searchParams.get('lon'), 180) });
+
+async function both(q, url, deps) {
+  const { lat, lon } = near(url);
+  const [web, places] = await Promise.all([searchWeb(q, deps).then((r) => r.results || []), searchPlaces(q, { lat, lon, ...deps }).catch(() => [])]);
+  return { web, places };
+}
+
+export async function handle(request, env = {}, deps = {}) {
+  const url = new URL(request.url);
+  const o = origins(env);
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
+  const q = cleanQuery(url.searchParams.get('q'));
+  switch (url.pathname) {
+    case '/': {
+      if (!q) return html(homePage(o), { cacheSeconds: 300 });
+      const { web, places } = await both(q, url, deps);
+      const tile = places[0] ? tileFor(places[0].lat, places[0].lon, 15) : null;
+      return html(resultsPage({ q, tab: url.searchParams.get('tab') || 'all', web, places, tile, ...o }));
+    }
+    case '/embed':
+      return html(embedPage({ q, ...o }), { framedBy: o.maps, cacheSeconds: q ? 0 : 300 });
+    case '/api/search':
+      if (!q) return json({ error: 'add ?q=' }, 400);
+      return json({ q, ...(await both(q, url, deps)) });
+    case '/api/places': {
+      if (!q) return json({ error: 'add ?q=' }, 400);
+      return json({ q, places: await searchPlaces(q, { ...near(url), ...deps }) });
+    }
+    case '/api/reverse': {
+      const { lat, lon } = near(url);
+      if (lat == null || lon == null) return json({ error: 'add ?lat=&lon=' }, 400);
+      return json({ place: await reversePlace(lat, lon, deps) });
+    }
+    case '/robots.txt':
+      return new Response('User-agent: *\nAllow: /$\nDisallow: /?\nDisallow: /api/\nDisallow: /embed\n', { headers: { 'content-type': 'text/plain' } });
+    default:
+      return new Response('Not found', { status: 404, headers: { ...BASE_HEADERS, 'content-type': 'text/plain' } });
+  }
+}
+
+export default { fetch: (request, env) => handle(request, env) };

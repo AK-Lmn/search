@@ -1,0 +1,174 @@
+// Web results for search.flisk.si, taken from chat.flisk.si (flisk-sh/chat src/search.js at b9e3ea793). This is our own engine, with no paid search API and no key:
+//   1. a fan-out to free public APIs that do not block Workers (Wikipedia, Hacker News, GitHub, Stack Overflow, arXiv,
+//      DuckDuckGo's page as one best-effort source);
+//   2. our own bm25 ranking over all of it, with junk dropped (a result must match the question), dedupe by address;
+//   3. the answer is kept for an hour in the Cache API (free, no database, no KV), so a repeated question costs nothing.
+// Serverless and free-plan friendly: no D1, no KV writes, no hosted service.
+
+export const MAX_RESULTS = 8;
+export const MAX_QUERY = 200;
+
+export const cleanQuery = (q) => String(q ?? '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_QUERY);
+
+const text = (s, n) => String(s ?? '').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim().slice(0, n);
+
+// Only http(s) links, so a result can never become a javascript: link on the page.
+const safeUrl = (u) => {
+  try {
+    const x = new URL(u);
+    return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : '';
+  } catch {
+    return '';
+  }
+};
+
+// DuckDuckGo wraps each link as //duckduckgo.com/l/?uddg=<real url>.
+export function parseDuckDuckGo(html) {
+  const out = [];
+  // One block per result: from one result link to the next, so a missing snippet cannot leak into the neighbour.
+  const blocks = String(html).split(/(?=<a[^>]*class="result__a")/);
+  for (const b of blocks) {
+    if (out.length >= MAX_RESULTS) break;
+    const a = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(b);
+    if (!a) continue;
+    let href = a[1].replace(/&amp;/g, '&');
+    if (href.startsWith('//')) href = `https:${href}`;
+    try {
+      const u = new URL(href);
+      if (u.searchParams.get('uddg')) href = u.searchParams.get('uddg');
+    } catch {}
+    const url = safeUrl(href);
+    const snip = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/.exec(b);
+    if (url) out.push({ title: text(a[2], 120), url, snippet: text(snip?.[1], 300) });
+  }
+  return out;
+}
+
+// Words that say nothing about the topic ("latest", "how", "the"): they never count as a match.
+const GENERIC = new Set('the and for with from about what who whom when where why how which that this are was were has have had can will would should could does did into over latest new newest best top news today now current recent'.split(' '));
+const topicWords = (q) => [...new Set(String(q).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])].filter((w) => !GENERIC.has(w));
+
+// Some sources (Wikipedia, GitHub) always answer with their closest page, even a wrong one ("latest bun release" ->
+// "The Latest", a repo that says "bundle"). A wrong source is worse than none: keep a result only when whole words of
+// the question (not generic ones) appear in it, at least 60% of them.
+export function relevant(q, r) {
+  const words = topicWords(q);
+  if (!words.length) return true;
+  const have = new Set(String(`${r.title} ${r.snippet}`).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []);
+  return words.filter((w) => have.has(w)).length >= Math.max(1, Math.ceil(words.length * 0.6));
+}
+
+
+const TIMEOUT_MS = 4000;
+const UA = { 'user-agent': 'flisk-search/1.0 (+https://search.flisk.si)' };
+const json = async (fetch, url, init) => {
+  const r = await fetch(url, { ...init, headers: { ...UA, accept: 'application/json', ...(init?.headers || {}) } });
+  return r.ok ? r.json().catch(() => null) : null;
+};
+
+// Each source: (query, fetch) -> [{ title, url, snippet }]. A source that fails or is blocked just returns nothing.
+const SOURCES = {
+  wikipedia: async (q, fetch) => {
+    const j = await json(fetch, `https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=${MAX_RESULTS}&srsearch=${encodeURIComponent(q)}`);
+    return (j?.query?.search || []).map((x) => ({ title: text(x.title, 120), url: `https://en.wikipedia.org/wiki/${encodeURIComponent(String(x.title).replace(/ /g, '_'))}`, snippet: text(x.snippet, 300) })).filter((x) => relevant(q, x)); // it always answers with its closest page, even a wrong one
+  },
+  hackernews: async (q, fetch) => {
+    const j = await json(fetch, `https://hn.algolia.com/api/v1/search?tags=story&hitsPerPage=${MAX_RESULTS}&query=${encodeURIComponent(q)}`);
+    return (j?.hits || []).map((x) => ({ title: text(x.title, 120), url: safeUrl(x.url) || `https://news.ycombinator.com/item?id=${x.objectID}`, snippet: text(`${x.points ?? 0} points, ${x.num_comments ?? 0} comments on Hacker News. ${x.story_text || ''}`, 300) }));
+  },
+  github: async (q, fetch) => {
+    const j = await json(fetch, `https://api.github.com/search/repositories?per_page=${MAX_RESULTS - 2}&q=${encodeURIComponent(q)}`);
+    return (j?.items || []).map((x) => ({ title: text(x.full_name, 120), url: safeUrl(x.html_url), snippet: text(`${x.stargazers_count ?? 0} stars. ${x.description || ''}`, 300) })).filter((x) => relevant(q, x));
+  },
+  stackoverflow: async (q, fetch) => {
+    const j = await json(fetch, `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&site=stackoverflow&pagesize=${MAX_RESULTS - 2}&q=${encodeURIComponent(q)}`);
+    return (j?.items || []).map((x) => ({ title: text(x.title, 120), url: safeUrl(x.link), snippet: text(`${x.is_answered ? 'Answered' : 'Unanswered'}, ${x.score ?? 0} votes. Tags: ${(x.tags || []).join(', ')}`, 300) }));
+  },
+  arxiv: async (q, fetch) => {
+    const r = await fetch(`https://export.arxiv.org/api/query?max_results=3&search_query=all:${encodeURIComponent(q)}`, { headers: UA });
+    if (!r.ok) return [];
+    const xml = await r.text();
+    return [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map((m) => ({
+      title: text(/<title>([\s\S]*?)<\/title>/.exec(m[1])?.[1], 120),
+      url: safeUrl(text(/<id>([\s\S]*?)<\/id>/.exec(m[1])?.[1], 200)),
+      snippet: text(/<summary>([\s\S]*?)<\/summary>/.exec(m[1])?.[1], 300),
+    }));
+  },
+  duckduckgo: async (q, fetch) => {
+    const r = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; flisk-search)' } });
+    // 202 is DuckDuckGo's bot challenge page: a failure, not "no results".
+    return r.status === 200 ? parseDuckDuckGo(await r.text()) : [];
+  },
+};
+// A small prior for how much to trust a source when two results score the same.
+const PRIOR = { wikipedia: 0.3, github: 0.1, stackoverflow: 0.1, hackernews: 0, arxiv: 0, duckduckgo: 0.4 };
+
+const tokens = (s) => String(s ?? '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
+
+// bm25 over the candidate set (title counts three times). Documents with no query word at all score 0 and are dropped.
+export function bm25Rank(query, docs) {
+  const q = [...new Set(tokens(query))];
+  if (!q.length || !docs.length) return [];
+  const bags = docs.map((d) => tokens(`${d.title} ${d.title} ${d.title} ${d.snippet}`));
+  const avg = bags.reduce((n, b) => n + b.length, 0) / bags.length || 1;
+  const df = (w) => bags.filter((b) => b.includes(w)).length;
+  const k1 = 1.5;
+  const b = 0.75;
+  return docs
+    .map((d, i) => {
+      let score = 0;
+      for (const w of q) {
+        const f = bags[i].filter((t) => t === w).length;
+        if (!f) continue;
+        const n = df(w);
+        const idf = Math.log(1 + (docs.length - n + 0.5) / (n + 0.5));
+        score += idf * ((f * (k1 + 1)) / (f + k1 * (1 - b + (b * bags[i].length) / avg)));
+      }
+      return { ...d, score: score ? score + (PRIOR[d.source] || 0) : 0 };
+    })
+    .filter((d) => d.score > 0)
+    .sort((x, y) => y.score - x.score);
+}
+
+// "https://www.x.com/a/?utm=1#top" and "http://x.com/a" are the same page.
+const sameUrl = (u) => String(u).toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+
+// ---- cache: the Cache API of the Worker's data centre (free, no binding, nothing to create) ----
+const CACHE_SECONDS = 3600;
+const cacheKey = (q) => new Request(`https://search.flisk.si/cache/web/v1?q=${encodeURIComponent(q.toLowerCase())}`);
+async function cacheGet(cache, q) {
+  try {
+    const hit = await cache?.match(cacheKey(q));
+    return hit ? await hit.json() : null;
+  } catch {
+    return null;
+  }
+}
+async function cachePut(cache, q, results) {
+  try {
+    await cache?.put(cacheKey(q), new Response(JSON.stringify(results), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${CACHE_SECONDS}` } }));
+  } catch {}
+}
+
+// Returns { results: [{ title, url, snippet, source }] } or { error }. `cache` defaults to the data centre's Cache API.
+export async function searchWeb(query, { fetch = globalThis.fetch, only = null, cache = globalThis.caches?.default } = {}) {
+  const q = cleanQuery(query);
+  if (!q) return { error: 'the search needs words to look for' };
+  const saved = await cacheGet(cache, q);
+  if (saved?.length) return { results: saved, cached: true };
+  const timed = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const names = (only || Object.keys(SOURCES)).filter((n) => SOURCES[n]);
+  const live = await Promise.all(names.map((n) => SOURCES[n](q, timed).then((rs) => rs.filter((x) => x.url && x.title).map((x) => ({ ...x, source: n }))).catch(() => [])));
+  const seen = new Set();
+  const merged = live.flat().filter((r) => {
+    const k = sameUrl(r.url);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  const ranked = bm25Rank(q, merged).slice(0, MAX_RESULTS);
+  if (!ranked.length) return { error: `no web results for "${q}"` };
+  const results = ranked.map(({ title, url, snippet, source }) => ({ title, url, snippet, source }));
+  await cachePut(cache, q, results);
+  return { results };
+}

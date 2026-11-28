@@ -1,0 +1,10 @@
+{
+  "name": "flisk-search",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "dev": "bun scripts/dev.js",
+    "check": "bunx wrangler@4 deploy --dry-run --outdir dist-worker"
+  }
+}

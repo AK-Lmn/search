@@ -1,0 +1,13 @@
+name = "flisk-search"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+# search.flisk.si on the flisk.si zone. No database, no KV, no secrets: free sources, answers kept in the Cache API.
+routes = [{ pattern = "search.flisk.si", custom_domain = true }]
+
+[vars]
+PUBLIC_ORIGIN = "https://search.flisk.si"
+MAPS_ORIGIN = "https://maps.flisk.si"   # the only page allowed to frame /embed and receive its messages
+CHAT_ORIGIN = "https://chat.flisk.si"   # Advanced search opens chat.flisk.si/?mode=search&q=
+
+# Local: bunx wrangler@4 dev --port 8788 --var MAPS_ORIGIN:http://localhost:8787 --var PUBLIC_ORIGIN:http://localhost:8788

@@ -1,0 +1,202 @@
+// The pages of search.flisk.si: the home page, the results page (web + places) and the mini search bar that
+// maps.flisk.si embeds (/embed). Server-rendered HTML, no framework, no build step.
+
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// JSON inside a <script>: "</script>" in a value must not close the tag.
+export const jsonScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '');
+
+const svg = (d, size = 20, extra = '') => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${d}</svg>`;
+export const ICON = {
+  search: (s) => svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', s),
+  // Advanced search: a sparkle, it opens chat.flisk.si in search mode.
+  sparkle: (s) => svg('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>', s),
+  pin: (s) => svg('<path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/>', s),
+  map: (s) => svg('<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>', s),
+  globe: (s) => svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>', s),
+  x: (s) => svg('<path d="M18 6 6 18M6 6l12 12"/>', s),
+};
+
+export const chatLink = (chat, q) => `${chat}/?mode=search${q ? `&q=${encodeURIComponent(q)}` : ''}`;
+export const mapsPlaceLink = (maps, p) => `${maps}/?place=${p.lat},${p.lon}&name=${encodeURIComponent(p.name)}${p.address ? `&address=${encodeURIComponent(p.address)}` : ''}`;
+export const mapsSearchLink = (maps, q) => `${maps}/?q=${encodeURIComponent(q)}`;
+const host = (u) => {
+  try {
+    return new URL(u).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+// Every site named on the page shows its logo (its favicon).
+const favicon = (u) => `https://icons.duckduckgo.com/ip3/${encodeURIComponent(host(u))}.ico`;
+const SOURCE = { wikipedia: 'Wikipedia', hackernews: 'Hacker News', github: 'GitHub', stackoverflow: 'Stack Overflow', arxiv: 'arXiv', duckduckgo: 'DuckDuckGo' };
+const SOURCE_SITE = { wikipedia: 'https://wikipedia.org', hackernews: 'https://news.ycombinator.com', github: 'https://github.com', stackoverflow: 'https://stackoverflow.com', arxiv: 'https://arxiv.org', duckduckgo: 'https://duckduckgo.com' };
+
+const FONTS = '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap">';
+const BAR = '<script src="https://flisk.si/assets/bar.js" data-product="Search" data-icon="search" data-accent="#2563eb" data-text="Search the web and the map in one box." defer></script>';
+const FAVICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`)}`;
+
+const CSS = `
+*{box-sizing:border-box}html,body{margin:0}body{font:15px/1.5 Geist,system-ui,-apple-system,Segoe UI,sans-serif;color:#1f2328;background:#fff}
+a{color:#1a4fd6;text-decoration:none}a:hover{text-decoration:underline}
+.box{display:flex;align-items:center;gap:6px;border:1px solid #dfe1e5;border-radius:24px;padding:0 6px 0 16px;height:46px;background:#fff;box-shadow:0 1px 6px rgba(32,33,36,.08)}
+.box:focus-within{box-shadow:0 1px 8px rgba(32,33,36,.2);border-color:transparent}
+.box input{flex:1;min-width:0;border:0;outline:0;font:inherit;font-size:16px;background:transparent;color:inherit}
+.ib{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:50%;border:0;background:transparent;color:#5f6368;cursor:pointer;flex:none}
+.ib:hover{background:#f1f3f4;text-decoration:none}.ib.adv{color:#7c3aed}.ib.go{color:#2563eb}
+.logo{font-weight:700;font-size:22px;letter-spacing:-.02em;color:#1f2328;display:inline-flex;align-items:center;gap:6px}.logo b{font-weight:inherit}.logo span{color:#2563eb}.logo:hover{text-decoration:none}
+.home{min-height:calc(100vh - 60px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
+.home .logo{font-size:44px;margin-bottom:28px}.home form{width:min(620px,100%)}
+.chips{display:flex;gap:10px;justify-content:center;margin-top:22px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:18px;background:#f8f9fa;border:1px solid #f1f3f4;color:#3c4043;font-size:14px}.chip:hover{border-color:#dadce0;text-decoration:none}
+header.top{display:flex;align-items:center;gap:20px;padding:18px 24px 0;flex-wrap:wrap}header.top form{flex:1;max-width:690px;min-width:260px}
+nav.tabs{display:flex;gap:4px;padding:8px 24px 0 calc(24px + 150px);border-bottom:1px solid #ebebeb;overflow-x:auto}
+nav.tabs a{display:inline-flex;align-items:center;gap:6px;padding:10px 12px;color:#5f6368;font-size:14px;border-bottom:3px solid transparent;white-space:nowrap}
+nav.tabs a:hover{text-decoration:none;color:#1f2328}nav.tabs a.on{color:#1a4fd6;border-color:#1a4fd6}nav.tabs a.adv{color:#7c3aed}
+main.res{display:grid;grid-template-columns:minmax(0,650px) minmax(0,380px);gap:40px;padding:20px 24px 60px calc(24px + 150px)}
+main.res.one{grid-template-columns:minmax(0,650px)}
+@media (max-width:1000px){nav.tabs,main.res{padding-left:16px;padding-right:16px}main.res{grid-template-columns:minmax(0,1fr)}header.top{padding:14px 16px 0}}
+.meta{color:#70757a;font-size:13px;margin:0 0 16px}
+.r{margin:0 0 26px}.r .site{display:flex;align-items:center;gap:10px;font-size:13px;color:#4d5156}
+.r .site img{width:26px;height:26px;border-radius:50%;background:#f1f3f4;padding:5px;flex:none}.r .site b{display:block;font-weight:500;color:#202124}
+.r h3{margin:4px 0 2px;font-size:20px;font-weight:400;line-height:1.3}.r p{margin:0;color:#4d5156;font-size:14px}
+.src{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#70757a}.src img{width:12px;height:12px}
+.card{border:1px solid #dadce0;border-radius:14px;overflow:hidden;background:#fff}
+.card h2{font-size:16px;margin:0;padding:14px 16px 6px;display:flex;align-items:center;gap:8px}
+.preview{position:relative;height:200px;overflow:hidden;background:#e8eaed;display:block}
+.preview img.t{position:absolute;width:256px;height:256px}.preview .p{position:absolute;color:#d93025;transform:translate(-50%,-100%)}
+.preview .p svg{fill:#ea4335;stroke:#fff;width:34px;height:34px}
+.pl{display:flex;gap:12px;padding:12px 16px;border-top:1px solid #f1f3f4;color:inherit}.pl:hover{background:#f8f9fa;text-decoration:none}
+.pl .i{color:#ea4335;flex:none;margin-top:2px}.pl b{font-weight:500;display:block}.pl small{color:#70757a;display:block}
+.card .more{display:flex;align-items:center;gap:6px;justify-content:center;padding:12px;border-top:1px solid #f1f3f4;font-weight:500}
+.ask{margin-top:18px;display:flex;gap:12px;align-items:center;padding:14px 16px;border-radius:14px;background:linear-gradient(135deg,#f5f3ff,#eef2ff);color:#3b1d8f}
+.ask:hover{text-decoration:none;filter:brightness(.98)}.ask b{display:block}.ask small{color:#5b4b8a}
+.empty{color:#4d5156}.empty b{color:#202124}
+`;
+
+const shell = (title, body, { bar = true, extraHead = '' } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="search.flisk.si: search the web and the map in one box. Free, no sign-in, no tracking ads."><link rel="icon" href="${FAVICON}">${FONTS}<style>${CSS}</style>${extraHead}</head><body>${bar ? BAR : ''}${body}</body></html>`;
+
+const searchBox = (q, chat, autofocus = false) => `<form class="box" action="/" method="get" role="search"><input name="q" value="${esc(q)}" aria-label="Search" placeholder="Search the web and the map" autocomplete="off"${autofocus ? ' autofocus' : ''}><a class="ib adv" href="${esc(chatLink(chat, q))}" title="Advanced search with chat.flisk.si" aria-label="Advanced search with chat.flisk.si" data-adv>${ICON.sparkle(20)}</a><button class="ib go" type="submit" aria-label="Search">${ICON.search(20)}</button></form>`;
+// The advanced-search link follows what is typed, so it always asks chat the current words.
+const ADV_SCRIPT = (chat) => `<script>document.querySelectorAll('form.box').forEach(f=>{const i=f.querySelector('input'),a=f.querySelector('[data-adv]');i.addEventListener('input',()=>{a.href=${jsonScript(chat)}+'/?mode=search'+(i.value.trim()?'&q='+encodeURIComponent(i.value.trim()):'')})})</script>`;
+
+export const homePage = ({ chat, maps }) =>
+  shell(
+    'search.flisk.si: the web and the map in one box',
+    `<div class="home"><a class="logo" href="/">${ICON.search(40)}<b>search<span>.</span>flisk</b></a>${searchBox('', chat, true)}<div class="chips"><a class="chip" href="${esc(maps)}/">${ICON.map(16)}Maps</a><a class="chip" href="${esc(chatLink(chat, ''))}">${ICON.sparkle(16)}Advanced search</a><a class="chip" href="/?q=coffee+near+Ljubljana">${ICON.pin(16)}coffee near Ljubljana</a></div></div>${ADV_SCRIPT(chat)}`,
+  );
+
+const TABS = [
+  ['all', 'All', ICON.search(16)],
+  ['places', 'Places', ICON.pin(16)],
+  ['web', 'Web', ICON.globe(16)],
+];
+
+// One OpenStreetMap tile around the first place, with the pin placed on its exact pixel.
+const preview = (p, tile, maps) => {
+  if (!p || !tile) return '';
+  const w = 380;
+  const h = 200;
+  const imgs = [];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const left = w / 2 - tile.px + dx * 256;
+      const top = h / 2 - tile.py + dy * 256;
+      imgs.push(`<img class="t" alt="" loading="lazy" src="https://tile.openstreetmap.org/${tile.z}/${tile.x + dx}/${tile.y + dy}.png" style="left:${left}px;top:${top}px">`);
+    }
+  }
+  return `<a class="preview" href="${esc(mapsPlaceLink(maps, p))}" aria-label="Open ${esc(p.name)} on the map">${imgs.join('')}<span class="p" style="left:${w / 2}px;top:${h / 2}px">${ICON.pin(34)}</span></a>`;
+};
+
+export const placesCard = ({ q, places, maps, tile, limit = 4 }) =>
+  !places.length
+    ? ''
+    : `<section class="card" aria-label="Places">${preview(places[0], tile, maps)}<h2>${ICON.pin(18)}Places</h2>${places
+        .slice(0, limit)
+        .map((p) => `<a class="pl" href="${esc(mapsPlaceLink(maps, p))}"><span class="i">${ICON.pin(18)}</span><span><b>${esc(p.name)}</b><small>${esc([p.kind, p.address].filter(Boolean).join(' · '))}</small></span></a>`)
+        .join('')}<a class="more" href="${esc(mapsSearchLink(maps, q))}">${ICON.map(16)}See all on maps.flisk.si</a></section>`;
+
+const webResult = (r) =>
+  `<div class="r"><div class="site"><img src="${esc(favicon(r.url))}" alt="" loading="lazy"><span><b>${esc(host(r.url))}</b>${esc(r.url.length > 70 ? `${r.url.slice(0, 70)}…` : r.url)}</span></div><h3><a href="${esc(r.url)}" rel="noopener">${esc(r.title)}</a></h3><p>${esc(r.snippet)}</p>${SOURCE[r.source] ? `<span class="src"><img src="${esc(favicon(SOURCE_SITE[r.source]))}" alt="">via ${SOURCE[r.source]}</span>` : ''}</div>`;
+
+const askCard = (chat, q) => `<a class="ask" href="${esc(chatLink(chat, q))}">${ICON.sparkle(26)}<span><b>Advanced search</b><small>Ask chat.flisk.si: it searches, reads the sources and answers “${esc(q)}” with citations.</small></span></a>`;
+
+export function resultsPage({ q, tab, web, places, tile, chat, maps }) {
+  const t = TABS.some(([k]) => k === tab) ? tab : 'all';
+  const tabs = `<nav class="tabs">${TABS.map(([k, label, icon]) => `<a href="/?q=${encodeURIComponent(q)}${k === 'all' ? '' : `&tab=${k}`}" class="${k === t ? 'on' : ''}">${icon}${label}</a>`).join('')}<a href="${esc(mapsSearchLink(maps, q))}">${ICON.map(16)}Maps</a><a class="adv" href="${esc(chatLink(chat, q))}">${ICON.sparkle(16)}Advanced</a></nav>`;
+  const webList = web.length
+    ? web.map(webResult).join('')
+    : `<p class="empty"><b>No web results for “${esc(q)}”.</b> Try other words, or ask <a href="${esc(chatLink(chat, q))}">Advanced search</a>.</p>`;
+  let main;
+  if (t === 'places') {
+    main = `<main class="res one"><div>${places.length ? placesCard({ q, places, maps, tile, limit: 20 }) : `<p class="empty"><b>No places found for “${esc(q)}”.</b></p>`}</div></main>`;
+  } else if (t === 'web') {
+    main = `<main class="res one"><div><p class="meta">${web.length} results</p>${webList}${askCard(chat, q)}</div></main>`;
+  } else {
+    main = `<main class="res${places.length ? '' : ' one'}"><div><p class="meta">${web.length} web results${places.length ? `, ${places.length} places` : ''}</p>${webList}</div>${places.length ? `<aside>${placesCard({ q, places, maps, tile })}${askCard(chat, q)}</aside>` : ''}</main>`;
+    if (!places.length) main = main.replace('</div></main>', `${askCard(chat, q)}</div></main>`);
+  }
+  return shell(`${q} - search.flisk.si`, `<header class="top"><a class="logo" href="/">${ICON.search(24)}<b>search<span>.</span>flisk</b></a>${searchBox(q, chat)}</header>${tabs}${main}${ADV_SCRIPT(chat)}`);
+}
+
+// ---- /embed: the mini search bar inside maps.flisk.si ----
+// It talks to the map with postMessage, only to the maps origin:
+//   embed -> map  {source:'flisk-search', type:'place', place} | {type:'height', h} | {type:'clear'}
+//   map -> embed  {source:'flisk-maps', type:'center', lat, lon} | {type:'set', q}
+const EMBED_CSS = `
+html,body{background:transparent}body{padding:0;font-size:14px}
+.box{height:48px;padding:0 6px;border-radius:24px;border:0;box-shadow:0 2px 6px rgba(60,64,67,.3)}.box:focus-within{box-shadow:0 2px 10px rgba(60,64,67,.35)}
+.drop{margin-top:6px;background:#fff;border-radius:16px;box-shadow:0 2px 8px rgba(60,64,67,.3);overflow:hidden;display:none}.drop.on{display:block}
+.it{display:flex;gap:12px;align-items:flex-start;padding:10px 16px;cursor:pointer;color:inherit;text-decoration:none;border:0;background:none;width:100%;text-align:left;font:inherit}
+.it:hover,.it.sel{background:#f1f3f4;text-decoration:none}.it .i{color:#70757a;flex:none;margin-top:1px}.it .i.p{color:#ea4335}
+.it b{font-weight:500;display:block;color:#202124}.it small{color:#70757a;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.it img{width:18px;height:18px;border-radius:4px;flex:none;margin-top:1px}
+.hd{font-size:12px;color:#70757a;padding:8px 16px 2px;text-transform:uppercase;letter-spacing:.04em}
+.ft{display:flex;border-top:1px solid #f1f3f4}.ft a{flex:1;display:flex;gap:6px;align-items:center;justify-content:center;padding:10px;font-size:13px;font-weight:500}.ft a+a{border-left:1px solid #f1f3f4}.ft a.adv{color:#7c3aed}
+.msg{padding:12px 16px;color:#70757a}
+`;
+
+export function embedPage({ q = '', chat, maps, self }) {
+  const cfg = { chat, maps, self, q };
+  const script = `<script>(()=>{const C=${jsonScript(cfg)};const $=s=>document.querySelector(s);const inp=$('input'),drop=$('.drop'),adv=$('[data-adv]'),clr=$('[data-clear]');
+const framed=window.parent!==window;let center=null,items=[],sel=-1,timer=0,seq=0;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const send=m=>{if(framed)window.parent.postMessage(Object.assign({source:'flisk-search'},m),C.maps)};
+const height=()=>send({type:'height',h:Math.ceil(document.documentElement.getBoundingClientRect().height)});
+new ResizeObserver(height).observe(document.body);
+const pin='${ICON.pin(18).replace(/'/g, "\\'")}',srch='${ICON.search(18).replace(/'/g, "\\'")}',spark='${ICON.sparkle(16).replace(/'/g, "\\'")}',mapi='${ICON.map(16).replace(/'/g, "\\'")}';
+const fav=u=>{try{return 'https://icons.duckduckgo.com/ip3/'+new URL(u).hostname+'.ico'}catch(e){return ''}};
+const mapsLink=p=>C.maps+'/?place='+p.lat+','+p.lon+'&name='+encodeURIComponent(p.name)+(p.address?'&address='+encodeURIComponent(p.address):'');
+const chatLink=q=>C.chat+'/?mode=search'+(q?'&q='+encodeURIComponent(q):'');
+const sync=()=>{const q=inp.value.trim();adv.href=chatLink(q);clr.style.display=q?'':'none'};
+function render(places,web,q,note){items=[];sel=-1;let h='';
+if(places.length){h+='<div class="hd">Places</div>';places.forEach(p=>{items.push({kind:'place',p});h+='<button class="it" data-i="'+(items.length-1)+'"><span class="i p">'+pin+'</span><span><b>'+esc(p.name)+'</b><small>'+esc([p.kind,p.address].filter(Boolean).join(' · '))+'</small></span></button>'})}
+if(web.length){h+='<div class="hd">Web</div>';web.forEach(r=>{items.push({kind:'web',r});h+='<a class="it" target="_blank" rel="noopener" href="'+esc(r.url)+'" data-i="'+(items.length-1)+'"><img alt="" src="'+esc(fav(r.url))+'"><span><b>'+esc(r.title)+'</b><small>'+esc(r.url)+'</small></span></a>'})}
+if(note)h+='<div class="msg">'+esc(note)+'</div>';
+if(q)h+='<div class="ft"><a target="_blank" rel="noopener" href="'+esc(C.self+'/?q='+encodeURIComponent(q))+'">'+srch+'All results</a><a class="adv" target="_blank" rel="noopener" href="'+esc(chatLink(q))+'">'+spark+'Advanced search</a></div>';
+drop.innerHTML=h;drop.classList.toggle('on',!!h)}
+const near=()=>center?'&lat='+center.lat+'&lon='+center.lon:'';
+async function suggest(){const q=inp.value.trim(),my=++seq;if(!q){render([],[],'');return}
+try{const r=await fetch('/api/places?q='+encodeURIComponent(q)+near());const j=await r.json();if(my!==seq)return;render(j.places||[],[],q,(j.places||[]).length?'':'Press Enter to search the web too')}catch(e){}}
+async function full(pick){const q=inp.value.trim(),my=++seq;if(!q)return;render([],[],q,'Searching…');
+try{const r=await fetch('/api/search?q='+encodeURIComponent(q)+near());const j=await r.json();if(my!==seq)return;const pl=j.places||[];render(pl,(j.web||[]).slice(0,3),q,pl.length||(j.web||[]).length?'':'Nothing found');if(pick&&pl.length)choose({kind:'place',p:pl[0]},false)}catch(e){render([],[],q,'Search failed, try again')}}
+function choose(it,close=true){if(it.kind!=='place')return;inp.value=it.p.name;sync();if(framed)send({type:'place',place:it.p});else window.open(mapsLink(it.p),'_blank','noopener');if(close){drop.classList.remove('on')}}
+inp.addEventListener('input',()=>{sync();clearTimeout(timer);timer=setTimeout(suggest,220)});
+inp.addEventListener('focus',()=>{if(drop.innerHTML)drop.classList.add('on')});
+inp.addEventListener('keydown',e=>{const els=[...drop.querySelectorAll('[data-i]')];
+if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!els.length)return;sel=(sel+(e.key==='ArrowDown'?1:-1)+els.length)%els.length;els.forEach((x,i)=>x.classList.toggle('sel',i===sel));return}
+if(e.key==='Escape'){drop.classList.remove('on');return}
+if(e.key==='Enter'){e.preventDefault();if(sel>=0&&els[sel]){els[sel].click();return}full(true)}});
+drop.addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b)choose(items[+b.dataset.i])});
+$('form').addEventListener('submit',e=>{e.preventDefault();full(true)});
+clr.addEventListener('click',()=>{inp.value='';sync();render([],[],'');send({type:'clear'});inp.focus()});
+document.addEventListener('click',e=>{if(!e.target.closest('.wrap'))drop.classList.remove('on')});
+window.addEventListener('message',e=>{if(e.origin!==C.maps||!e.data||e.data.source!=='flisk-maps')return;const d=e.data;
+if(d.type==='center'&&Number.isFinite(d.lat)&&Number.isFinite(d.lon))center={lat:Math.round(d.lat*100)/100,lon:Math.round(d.lon*100)/100};
+if(d.type==='set'&&typeof d.q==='string'){inp.value=d.q.slice(0,200);sync();full(false)}});
+sync();if(C.q){inp.value=C.q;sync();full(true)}height();})();</script>`;
+  return shell(
+    'search.flisk.si',
+    `<div class="wrap"><form class="box" action="${esc(self)}/" target="_blank" role="search"><span class="ib" aria-hidden="true">${ICON.search(20)}</span><input name="q" aria-label="Search Maps" placeholder="Search maps.flisk.si" autocomplete="off" enterkeyhint="search"><button type="button" class="ib" data-clear aria-label="Clear" style="display:none">${ICON.x(18)}</button><a class="ib adv" target="_blank" rel="noopener" href="${esc(chatLink(chat, q))}" title="Advanced search with chat.flisk.si" aria-label="Advanced search with chat.flisk.si" data-adv>${ICON.sparkle(20)}</a></form><div class="drop" role="listbox"></div></div>${script}`,
+    { bar: false, extraHead: `<style>${EMBED_CSS}</style>` },
+  );
+}
