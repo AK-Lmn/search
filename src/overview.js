@@ -3,12 +3,14 @@
 //   event: step     {"text": "Searching the web"}          what it is doing now (the page shows a "thinking" list)
 //   event: sources  [{"n":1,"title","url","host","kind"}]   what it may cite
 //   event: delta    {"t": "..."}                           the next piece of the answer
+//   event: final    {"t": "..."}                           the whole answer as kept (uncited bullets removed)
 //   event: done     {}                                     finished
 //   event: error    {"message": "..."}                     no overview this time (the results are still there)
 // The model runs on Workers AI (the AI binding): no key. A finished overview is kept 6 hours in the Cache API, so a
 // repeated search costs no model call. The free allowance is shared with the account's other Workers (chat.flisk.si).
 import { searchWeb, cleanQuery } from './web.js';
 import { searchPlaces } from './places.js';
+import { placeDetails } from './details.js';
 
 export const OVERVIEW_MODEL = '@cf/mistralai/mistral-small-3.1-24b-instruct';
 const CACHE_SECONDS = 6 * 3600;
@@ -24,21 +26,33 @@ const host = (u) => {
 
 export const SYSTEM = `You write the short AI overview shown above search results, like a search engine does.
 Rules:
-- Use ONLY the numbered sources. Never invent facts, numbers, prices, dates or opening hours.
-- Cite the source after each fact as [1] or [2][3], using the source numbers.
+- Use ONLY facts written in the numbered sources. If a detail is not in a source, leave it out. Never guess, never add general knowledge.
+- EVERY sentence and EVERY bullet ends with its source number, like [1] or [2][3].
 - Answer in the same language as the query.
-- Start with the answer itself in 1-2 sentences, no preamble, no heading. Bold the key name or answer once with **bold**.
-- Then, only if useful, up to 4 short bullet points starting with "- ".
-- At most 120 words in total.
-- If the sources do not answer the query, say so in one sentence.`;
+- Start with the answer itself in 1-2 sentences, no preamble, no heading. Bold the key name once with **bold**.
+- Then, only if the sources give more facts, up to 4 short bullets starting with "- ".
+- At most 100 words in total.
+- If the sources are not about the query, write one sentence saying the sources do not cover it, and stop.`;
 
-export function buildPrompt(q, web, places) {
+export function buildPrompt(q, web, places, about = null) {
   const sources = [
     ...web.map((r) => ({ title: r.title, url: r.url, host: host(r.url), kind: 'web', text: r.snippet })),
+    // The top place's own website says what it is: often the best source when the web results are thin.
+    ...(about?.description && about.website ? [{ title: `${places[0].name}: official website`, url: about.website, host: host(about.website), kind: 'web', text: about.description }] : []),
     ...places.slice(0, 3).map((p) => ({ title: p.name, url: '', host: 'maps.flisk.si', kind: 'place', text: [p.kind, p.address].filter(Boolean).join(', '), place: p })),
   ].map((s, i) => ({ n: i + 1, ...s }));
   const list = sources.map((s) => `[${s.n}] ${s.title}${s.kind === 'place' ? ' (a place on the map)' : ''}\n${s.kind === 'web' ? `${s.url}\n` : ''}${s.text}`).join('\n\n');
   return { sources, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: `Query: ${q}\n\nSources:\n${list}` }] };
+}
+
+// The model is told to cite every line; a bullet that cites nothing is a guess, so it is dropped from the final answer.
+export function keepCited(text) {
+  return String(text)
+    .split('\n')
+    .filter((l) => !/^\s*[-*•]\s+/.test(l) || /\[\d{1,2}\]/.test(l))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 // Workers AI streams "data: {...}" lines: {"response":"tok"} on most models, OpenAI-style choices on some.
@@ -54,7 +68,7 @@ export function pieceOf(line) {
 }
 
 const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
-const cacheKey = (q) => new Request(`https://search.flisk.si/cache/overview/v1?q=${encodeURIComponent(q.toLowerCase())}`);
+const cacheKey = (q) => new Request(`https://search.flisk.si/cache/overview/v2?q=${encodeURIComponent(q.toLowerCase())}`);
 
 export function overviewResponse(query, env = {}, { fetch = globalThis.fetch, cache = globalThis.caches?.default, waitUntil = () => {} } = {}) {
   const q = cleanQuery(query);
@@ -78,11 +92,13 @@ export function overviewResponse(query, env = {}, { fetch = globalThis.fetch, ca
       const [webR, places] = await Promise.all([searchWeb(q, { fetch, cache }).catch(() => ({})), searchPlaces(q, { fetch, cache }).catch(() => [])]);
       const web = webR.results || [];
       if (!web.length && !places.length) return send('error', { message: 'Nothing to base an overview on.' });
-      const { sources, messages } = buildPrompt(q, web, places);
+      const p0 = places[0];
+      const about = p0 ? await placeDetails({ osm: p0.osm, name: p0.name, town: p0.town, lat: p0.lat, lon: p0.lon }, { fetch, cache }).catch(() => null) : null;
+      const { sources, messages } = buildPrompt(q, web, places, about);
       await send('step', { text: `Reading ${sources.length} source${sources.length === 1 ? '' : 's'}` });
       await send('sources', sources.map(({ text, place, ...s }) => ({ ...s, ...(place ? { lat: place.lat, lon: place.lon } : {}) })));
       await send('step', { text: 'Writing the overview' });
-      const stream = await env.AI.run(env.OVERVIEW_MODEL || OVERVIEW_MODEL, { messages, stream: true, max_tokens: MAX_TOKENS, temperature: 0.2 });
+      const stream = await env.AI.run(env.OVERVIEW_MODEL || OVERVIEW_MODEL, { messages, stream: true, max_tokens: MAX_TOKENS, temperature: 0.1 });
       let text = '';
       let buf = '';
       const reader = stream.getReader();
@@ -108,7 +124,9 @@ export function overviewResponse(query, env = {}, { fetch = globalThis.fetch, ca
           await send('delta', { t });
         }
       }
-      if (!text.trim()) return send('error', { message: 'The AI overview did not come this time.' });
+      text = keepCited(text);
+      if (!text) return send('error', { message: 'The AI overview did not come this time.' });
+      await send('final', { t: text }); // the answer as kept: bullets without a source are gone
       await send('done', {});
       const keep = { sources: sources.map(({ text: _t, place, ...s }) => ({ ...s, ...(place ? { lat: place.lat, lon: place.lon } : {}) })), text };
       await cache?.put(cacheKey(q), new Response(JSON.stringify(keep), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${CACHE_SECONDS}` } })).catch(() => {});

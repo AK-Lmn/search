@@ -170,6 +170,7 @@ const es=new EventSource('/api/overview?q='+encodeURIComponent(${jsonScript(q)})
 es.addEventListener('step',e=>step(JSON.parse(e.data).text));
 es.addEventListener('sources',e=>{src=JSON.parse(e.data);chips.innerHTML=src.map(s=>'<a href="'+esc(href(s))+'" rel="noopener" title="'+esc(s.title)+'"><img alt="" src="'+esc(fav(s.host))+'"><span>'+esc(s.title)+'</span></a>').join('')});
 es.addEventListener('delta',e=>{if(!text){box.classList.add('has')}text+=JSON.parse(e.data).t;draw()});
+es.addEventListener('final',e=>{text=JSON.parse(e.data).t;draw()});
 es.addEventListener('done',()=>{done=true;box.classList.remove('busy');draw();es.close()});
 es.addEventListener('error',e=>{es.close();if(e.data){try{box.querySelector('.st').textContent=JSON.parse(e.data).message}catch(_){}}
 if(!text){box.classList.add('err')}else{done=true;box.classList.remove('busy');draw()}});
