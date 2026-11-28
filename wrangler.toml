@@ -5,9 +5,15 @@ compatibility_date = "2026-10-01"
 # search.flisk.si on the flisk.si zone. No database, no KV, no secrets: free sources, answers kept in the Cache API.
 routes = [{ pattern = "search.flisk.si", custom_domain = true }]
 
+# Workers AI writes the AI overview (no key). The free 10,000 neurons a day are shared with the account's other
+# Workers, chat.flisk.si included; overviews are cached 6 hours per query to spend as little as possible.
+[ai]
+binding = "AI"
+
 [vars]
 PUBLIC_ORIGIN = "https://search.flisk.si"
 MAPS_ORIGIN = "https://maps.flisk.si"   # the only page allowed to frame /embed and receive its messages
 CHAT_ORIGIN = "https://chat.flisk.si"   # Advanced search opens chat.flisk.si/?mode=search&q=
+# OVERVIEW_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"   # optional: a cheaper model than the default mistral-small-3.1-24b
 
 # Local: bunx wrangler@4 dev --port 8788 --var MAPS_ORIGIN:http://localhost:8787 --var PUBLIC_ORIGIN:http://localhost:8788
