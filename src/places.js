@@ -53,7 +53,7 @@ export function parsePhoton(j, max = MAX_PLACES) {
   return out;
 }
 
-export const publicPlace = ({ tag, town, ...p }) => p;
+export const publicPlace = ({ tag, ...p }) => p; // town stays: the card asks for details with it
 
 // ---- understanding the query ----
 const fold = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');

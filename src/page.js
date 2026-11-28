@@ -73,7 +73,7 @@ main.res.one{grid-template-columns:minmax(0,650px)}
 .empty{color:#4d5156}.empty b{color:#202124}
 `;
 
-const shell = (title, body, { bar = true, extraHead = '' } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="search.flisk.si: search the web and the map in one box. Free, no sign-in, no tracking ads."><link rel="icon" href="${FAVICON}">${FONTS}<style>${CSS}</style>${extraHead}</head><body>${bar ? BAR : ''}${body}</body></html>`;
+const shell = (title, body, { bar = true, extraHead = '' } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="search.flisk.si: search the web and the map in one box. Free, no sign-in, no tracking ads."><link rel="icon" href="${FAVICON}">${FONTS}<style>${CSS}${bar ? OV_CSS : ''}</style>${extraHead}</head><body>${bar ? BAR : ''}${body}</body></html>`;
 
 const searchBox = (q, chat, autofocus = false) => `<form class="box" action="/" method="get" role="search"><input name="q" value="${esc(q)}" aria-label="Search" placeholder="Search the web and the map" autocomplete="off"${autofocus ? ' autofocus' : ''}><a class="ib adv" href="${esc(chatLink(chat, q))}" title="Advanced search with chat.flisk.si" aria-label="Advanced search with chat.flisk.si" data-adv>${ICON.sparkle(20)}</a><button class="ib go" type="submit" aria-label="Search">${ICON.search(20)}</button></form>`;
 // The advanced-search link follows what is typed, so it always asks chat the current words.
@@ -120,6 +120,61 @@ const webResult = (r) =>
 
 const askCard = (chat, q) => `<a class="ask" href="${esc(chatLink(chat, q))}">${ICON.sparkle(26)}<span><b>Advanced search</b><small>Ask chat.flisk.si: it searches, reads the sources and answers “${esc(q)}” with citations.</small></span></a>`;
 
+// ---- the AI overview box (results page, All tab) ----
+// It opens /api/overview as Server-Sent Events: a "thinking" list of steps, then the answer as it is written, with
+// [n] citations that link to the sources. The results under it are already on the page and never wait for it.
+const OV_CSS = `
+.ov{border-radius:18px;padding:16px 18px 12px;margin:0 0 26px;background:#f8fafd;border:1px solid #e8eef7;position:relative}
+.ovh{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px;color:#1f2328}
+.ovh .sp{color:#4f46e5;display:inline-grid}.ov.busy .ovh .sp svg{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(.8) rotate(20deg);opacity:.6}}
+.ovh .st{font-weight:400;font-size:13px;background:linear-gradient(90deg,#70757a 0%,#c4c7cc 50%,#70757a 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 1.6s linear infinite}
+.ov:not(.busy) .ovh .st{display:none}
+@keyframes shine{to{background-position:-200% 0}}
+.steps{list-style:none;margin:10px 0 0;padding:0;font-size:13px;color:#5f6368}
+.steps li{display:flex;align-items:center;gap:8px;padding:2px 0}.steps li i{width:14px;height:14px;border-radius:50%;border:2px solid #c7d2fe;border-top-color:#4f46e5;animation:rot .8s linear infinite;flex:none}
+.steps li.ok i{animation:none;border:0;background:#4f46e5;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z'/%3E%3C/svg%3E") center/14px no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z'/%3E%3C/svg%3E") center/14px no-repeat}
+.ov.has .steps{display:none}
+@keyframes rot{to{transform:rotate(360deg)}}
+.ovt{font-size:15px;line-height:1.6;color:#1f2328;margin-top:8px;overflow:hidden}.ovt p{margin:0 0 8px}.ovt ul{margin:0 0 8px;padding-left:20px}.ovt li{margin:2px 0}
+.ovt b{background:#e0e7ff;border-radius:3px;padding:0 2px;font-weight:600}
+.ov.long:not(.open) .ovt{max-height:11.5em;-webkit-mask:linear-gradient(#000 70%,transparent);mask:linear-gradient(#000 70%,transparent)}
+.cite{display:inline-flex;align-items:center;gap:3px;vertical-align:1px;margin:0 1px;padding:0 6px 0 3px;height:18px;border-radius:9px;background:#e8eaed;color:#3c4043;font-size:11px;font-weight:500;text-decoration:none}
+.cite:hover{background:#dadce0;text-decoration:none}.cite img{width:12px;height:12px;border-radius:50%}
+.caret{display:inline-block;width:7px;height:15px;background:#4f46e5;vertical-align:-2px;margin-left:2px;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.more{display:none;margin:4px 0 0;border:0;background:#e8eaed;border-radius:16px;padding:6px 14px;font:500 13px Geist,system-ui,sans-serif;cursor:pointer;color:#1f2328}.ov.long .more{display:inline-block}
+.ovs{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.ovs:empty{display:none}
+.ovs a{display:inline-flex;align-items:center;gap:6px;max-width:220px;padding:5px 10px 5px 6px;border-radius:14px;background:#fff;border:1px solid #e8eaed;color:#3c4043;font-size:12px;text-decoration:none}
+.ovs a span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ovs a:hover{border-color:#dadce0}.ovs img{width:16px;height:16px;border-radius:50%;flex:none}
+.ovf{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12px;color:#70757a;gap:10px;flex-wrap:wrap}
+.ovf a{display:inline-flex;align-items:center;gap:6px;color:#7c3aed;font-weight:500;font-size:13px}
+.ov.err{display:none}
+`;
+
+const overviewBox = (q, chat, maps) => `<section class="ov busy" id="ov" aria-live="polite"><div class="ovh"><span class="sp">${ICON.sparkle(20)}</span>AI overview <span class="st">Thinking…</span></div><ul class="steps"></ul><div class="ovt"></div><button class="more" type="button">Show more</button><div class="ovs"></div><div class="ovf"><span>AI can make mistakes. Check the sources.</span><a href="${esc(chatLink(chat, q))}">${ICON.sparkle(16)}Ask a follow-up on chat.flisk.si</a></div></section>
+<script>(()=>{const box=document.getElementById('ov'),steps=box.querySelector('.steps'),out=box.querySelector('.ovt'),chips=box.querySelector('.ovs'),more=box.querySelector('.more');
+const MAPS=${jsonScript(maps)};let src=[],text='',done=false;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const fav=h=>'https://icons.duckduckgo.com/ip3/'+encodeURIComponent(h)+'.ico';
+const href=s=>s.kind==='place'?MAPS+'/?place='+s.lat+','+s.lon+'&name='+encodeURIComponent(s.title):s.url;
+const cite=n=>{const s=src[n-1];if(!s)return '';return '<a class="cite" href="'+esc(href(s))+'" title="'+esc(s.title)+'" rel="noopener"><img alt="" src="'+esc(fav(s.host))+'">'+n+'</a>'};
+function md(t){const lines=esc(t).split(/\\n+/);let h='',list=false;
+for(const l of lines){const li=/^\\s*[-*•]\\s+(.*)/.exec(l);if(li){if(!list){h+='<ul>';list=true}h+='<li>'+inline(li[1])+'</li>'}else if(l.trim()){if(list){h+='</ul>';list=false}h+='<p>'+inline(l)+'</p>'}}
+return h+(list?'</ul>':'')}
+function inline(s){return s.replace(/\\*\\*([^*]+)\\*\\*/g,'<b>$1</b>').replace(/\\[(\\d{1,2})\\]/g,(m,n)=>cite(+n)||m)}
+function draw(){out.innerHTML=md(text)+(done?'':'<span class="caret"></span>');box.classList.toggle('long',out.scrollHeight>230)}
+function step(t){const last=steps.lastElementChild;if(last)last.classList.add('ok');const li=document.createElement('li');li.innerHTML='<i></i>'+esc(t);steps.appendChild(li)}
+more.onclick=()=>{box.classList.add('open');more.remove()};
+const es=new EventSource('/api/overview?q='+encodeURIComponent(${jsonScript(q)}));
+es.addEventListener('step',e=>step(JSON.parse(e.data).text));
+es.addEventListener('sources',e=>{src=JSON.parse(e.data);chips.innerHTML=src.map(s=>'<a href="'+esc(href(s))+'" rel="noopener" title="'+esc(s.title)+'"><img alt="" src="'+esc(fav(s.host))+'"><span>'+esc(s.title)+'</span></a>').join('')});
+es.addEventListener('delta',e=>{if(!text){box.classList.add('has')}text+=JSON.parse(e.data).t;draw()});
+es.addEventListener('done',()=>{done=true;box.classList.remove('busy');draw();es.close()});
+es.addEventListener('error',e=>{es.close();if(e.data){try{box.querySelector('.st').textContent=JSON.parse(e.data).message}catch(_){}}
+if(!text){box.classList.add('err')}else{done=true;box.classList.remove('busy');draw()}});
+})();</script>`;
+
 export function resultsPage({ q, tab, web, places, tile, chat, maps }) {
   const t = TABS.some(([k]) => k === tab) ? tab : 'all';
   const tabs = `<nav class="tabs">${TABS.map(([k, label, icon]) => `<a href="/?q=${encodeURIComponent(q)}${k === 'all' ? '' : `&tab=${k}`}" class="${k === t ? 'on' : ''}">${icon}${label}</a>`).join('')}<a href="${esc(mapsSearchLink(maps, q))}">${ICON.map(16)}Maps</a><a class="adv" href="${esc(chatLink(chat, q))}">${ICON.sparkle(16)}Advanced</a></nav>`;
@@ -132,7 +187,7 @@ export function resultsPage({ q, tab, web, places, tile, chat, maps }) {
   } else if (t === 'web') {
     main = `<main class="res one"><div><p class="meta">${web.length} results</p>${webList}${askCard(chat, q)}</div></main>`;
   } else {
-    main = `<main class="res${places.length ? '' : ' one'}"><div><p class="meta">${web.length} web results${places.length ? `, ${places.length} places` : ''}</p>${webList}</div>${places.length ? `<aside>${placesCard({ q, places, maps, tile })}${askCard(chat, q)}</aside>` : ''}</main>`;
+    main = `<main class="res${places.length ? '' : ' one'}"><div>${web.length || places.length ? overviewBox(q, chat, maps) : ''}<p class="meta">${web.length} web results${places.length ? `, ${places.length} places` : ''}</p>${webList}</div>${places.length ? `<aside>${placesCard({ q, places, maps, tile })}${askCard(chat, q)}</aside>` : ''}</main>`;
     if (!places.length) main = main.replace('</div></main>', `${askCard(chat, q)}</div></main>`);
   }
   return shell(`${q} - search.flisk.si`, `<header class="top"><a class="logo" href="/">${ICON.search(24)}<b>search<span>.</span>flisk</b></a>${searchBox(q, chat)}</header>${tabs}${main}${ADV_SCRIPT(chat)}`);
@@ -178,7 +233,7 @@ const near=()=>center?'&lat='+center.lat+'&lon='+center.lon:'';
 async function suggest(){const q=inp.value.trim(),my=++seq;if(!q){render([],[],'');return}
 try{const r=await fetch('/api/places?q='+encodeURIComponent(q)+near());const j=await r.json();if(my!==seq)return;render(j.places||[],[],q,(j.places||[]).length?'':'Press Enter to search the web too')}catch(e){}}
 async function full(pick){const q=inp.value.trim(),my=++seq;if(!q)return;render([],[],q,'Searching…');
-try{const r=await fetch('/api/search?q='+encodeURIComponent(q)+near());const j=await r.json();if(my!==seq)return;const pl=j.places||[];render(pl,(j.web||[]).slice(0,3),q,pl.length||(j.web||[]).length?'':'Nothing found');if(pick&&pl.length)choose({kind:'place',p:pl[0]},false)}catch(e){render([],[],q,'Search failed, try again')}}
+try{const r=await fetch('/api/search?q='+encodeURIComponent(q)+near());const j=await r.json();if(my!==seq)return;const pl=j.places||[];render(pl,(j.web||[]).slice(0,3),q,pl.length||(j.web||[]).length?'':'Nothing found');if(pick&&pl.length)choose({kind:'place',p:pl[0]})}catch(e){render([],[],q,'Search failed, try again')}}
 function choose(it,close=true){if(it.kind!=='place')return;inp.value=it.p.name;sync();if(framed)send({type:'place',place:it.p});else window.open(mapsLink(it.p),'_blank','noopener');if(close){drop.classList.remove('on')}}
 inp.addEventListener('input',()=>{sync();clearTimeout(timer);timer=setTimeout(suggest,220)});
 inp.addEventListener('focus',()=>{if(drop.innerHTML)drop.classList.add('on')});

@@ -4,10 +4,14 @@
 //   GET /api/search       { q, web, places }       web + places
 //   GET /api/places       { q, places }            places only (fast, for typing)
 //   GET /api/reverse      { place }                what is at ?lat=&lon=
+//   GET /api/overview     Server-Sent Events: the AI overview (steps, sources, streamed text) for ?q=
+//   GET /api/details      { website, phone, hours, photos, ... }  for the place card (?osm=W1&name=&town=&lat=&lon=)
 // No database, no keys: free public sources, answers cached in the Cache API.
 import { searchWeb, cleanQuery } from './web.js';
 import { searchPlaces, reversePlace, coord, tileFor } from './places.js';
 import { homePage, resultsPage, embedPage } from './page.js';
+import { placeDetails } from './details.js';
+import { overviewResponse } from './overview.js';
 
 const origins = (env) => ({
   self: String(env.PUBLIC_ORIGIN || 'https://search.flisk.si').replace(/\/+$/, ''),
@@ -74,6 +78,18 @@ export async function handle(request, env = {}, deps = {}) {
       if (lat == null || lon == null) return json({ error: 'add ?lat=&lon=' }, 400);
       return json({ place: await reversePlace(lat, lon, deps) });
     }
+    case '/api/overview':
+      return overviewResponse(q, env, deps);
+    case '/api/details': {
+      const osm = String(url.searchParams.get('osm') || '');
+      const name = cleanQuery(url.searchParams.get('name')).slice(0, 120);
+      if (!/^[NWR]\d{1,12}$/.test(osm) && !name) return json({ error: 'add ?osm= or ?name=' }, 400);
+      const { lat, lon } = near(url);
+      const town = cleanQuery(url.searchParams.get('town')).slice(0, 80);
+      const r = json(await placeDetails({ osm: /^[NWR]\d{1,12}$/.test(osm) ? osm : '', name, town, lat, lon }, deps));
+      r.headers.set('cache-control', 'public, max-age=3600');
+      return r;
+    }
     case '/robots.txt':
       return new Response('User-agent: *\nAllow: /$\nDisallow: /?\nDisallow: /api/\nDisallow: /embed\n', { headers: { 'content-type': 'text/plain' } });
     default:
@@ -81,4 +97,4 @@ export async function handle(request, env = {}, deps = {}) {
   }
 }
 
-export default { fetch: (request, env) => handle(request, env) };
+export default { fetch: (request, env, ctx) => handle(request, env, { waitUntil: (p) => ctx?.waitUntil?.(p) }) };
