@@ -179,3 +179,15 @@ describe('dogfood 2026-11-29: "coffee near Ljubljana"', () => {
     expect(countOf(4, 'place')).toBe('4 places');
   });
 });
+
+describe('dogfood 2026-11-29: addresses', () => {
+  const { toPlace } = require('../src/places.js');
+  test('a bike route is not used as the street', () => {
+    const f = { geometry: { coordinates: [6.0218, 50.8748] }, properties: { name: 'SnowWorld Landgraaf', street: 'MTB route Parkstad Halfpipe', postcode: '6372 XH', city: 'Landgraaf', country: 'Netherlands', osm_type: 'W', osm_id: 283482300, osm_key: 'leisure', osm_value: 'sports_centre' } };
+    expect(toPlace(f).address).toBe('6372 XH Landgraaf, Netherlands');
+  });
+  test('real streets stay, including French "Route de"', () => {
+    const f = { geometry: { coordinates: [4.8, 45.7] }, properties: { name: 'Boulangerie', street: 'Route de Lyon', housenumber: '12', city: 'Vienne', country: 'France' } };
+    expect(toPlace(f).address).toBe('Route de Lyon 12, Vienne, France');
+  });
+});

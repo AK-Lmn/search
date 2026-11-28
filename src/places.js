@@ -23,13 +23,18 @@ const kindOf = (p) => {
 };
 
 // One Photon feature -> { name, address, kind, lat, lon, osm }.
+// Photon gives a building with no address of its own the nearest named way as its "street", and that can be a bike or
+// ski route: SnowWorld Landgraaf came out at "MTB route Parkstad Halfpipe". A route is not a street, so it is dropped.
+const ROUTE_NAME = /\b(?:mtb|cycle|bike|bicycle|hiking|walking|ski|nordic|running)[\s-]+(?:route|trail|path|loop)\b|\btrail\b|\bpiste\b|\bloipe\b/i;
+export const streetOf = (p) => (ROUTE_NAME.test(String(p.street || '')) ? '' : [p.street, p.housenumber].filter(Boolean).join(' '));
+
 export function toPlace(f) {
   const p = f?.properties || {};
   const [lon, lat] = f?.geometry?.coordinates || [];
   const la = coord(lat, 90);
   const lo = coord(lon, 180);
   if (la == null || lo == null) return null;
-  const street = [p.street, p.housenumber].filter(Boolean).join(' ');
+  const street = streetOf(p);
   const town = [p.postcode, p.city || p.town || p.village || p.district].filter(Boolean).join(' ');
   const name = clip(p.name || street || town || p.state || p.country, 120);
   if (!name) return null;
@@ -204,7 +209,7 @@ export async function searchPlaces(q, { lat = null, lon = null, limit = MAX_PLAC
   let down = false;
   const ask = (text, cc) => {
     const url = `${PHOTON}/api/?lang=en&limit=15&q=${encodeURIComponent(text)}${cc ? `&countrycode=${cc}` : ''}${near}`;
-    return cached(cache, `https://search.flisk.si/cache/places/v2?${url.split('?')[1].toLowerCase()}`, async () => {
+    return cached(cache, `https://search.flisk.si/cache/places/v3?${url.split('?')[1].toLowerCase()}`, async () => {
       const j = await photon(fetch, url);
       if (!j) down = true;
       return parsePhoton(j, 15);
