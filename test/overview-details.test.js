@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { buildPrompt, overviewResponse, pieceOf, SYSTEM } from '../src/overview.js';
+import { buildPrompt, keepCited, overviewResponse, pieceOf, SYSTEM } from '../src/overview.js';
+import { searchWeb } from '../src/web.js';
 import { cleanPhone, officialSite, placeDetails, readSite, safeUrl } from '../src/details.js';
 import { handle } from '../src/index.js';
 import { resultsPage } from '../src/page.js';
@@ -37,7 +38,7 @@ describe('AI overview', () => {
     expect(r.headers.get('content-type')).toContain('text/event-stream');
     const events = sse(await r.text());
     await Promise.all(waits);
-    expect(events.map(([e]) => e)).toEqual(['step', 'step', 'sources', 'step', 'delta', 'delta', 'done']);
+    expect(events.map(([e]) => e)).toEqual(['step', 'step', 'sources', 'step', 'delta', 'delta', 'final', 'done']);
     expect(events.filter(([e]) => e === 'delta').map(([, d]) => d.t).join('')).toBe('**Alpine coaster** [1] yes.');
     expect(asked.model).toBe('@cf/mistralai/mistral-small-3.1-24b-instruct');
     expect(asked.opts.stream).toBe(true);
@@ -46,6 +47,29 @@ describe('AI overview', () => {
     const again = sse(await overviewResponse('Alpine Coaster Landgraaf', { AI }, { fetch, cache }).text());
     expect(asked).toBeNull();
     expect(again.map(([e]) => e)).toEqual(['sources', 'delta', 'done']);
+  });
+
+  // Live, 2026-11-28: "alpine coaster landgraaf" from Cloudflare got only arXiv papers, and the model added bullets
+  // with facts that were in no source ("miniature models of famous landmarks").
+  test('a bullet that cites nothing is dropped; cited lines stay', () => {
+    expect(keepCited('**Alpine Coaster** is in Landgraaf [1].\n- Steep turns [2]\n- Miniature landmarks too.\n- Open daily [1][3]')).toBe('**Alpine Coaster** is in Landgraaf [1].\n- Steep turns [2]\n- Open daily [1][3]');
+    expect(SYSTEM).toContain('EVERY sentence and EVERY bullet ends with its source number');
+  });
+
+  test('off-topic papers are not web results', async () => {
+    const fetch = async (u) => {
+      const s = String(u);
+      if (s.includes('arxiv')) return new Response('<feed><entry><title>A Note on the Structure of Roller Coaster Permutations</title><id>http://arxiv.org/abs/1605.02415v1</id><summary>Permutations.</summary></entry></feed>');
+      if (s.includes('wikipedia')) return Response.json({ query: { search: [{ title: 'Alpine coaster', snippet: 'An alpine coaster in Landgraaf' }] } });
+      return new Response('', { status: 503 });
+    };
+    const r = await searchWeb('alpine coaster landgraaf', { fetch, cache: null });
+    expect(r.results.map((x) => x.source)).toEqual(['wikipedia']);
+  });
+
+  test("the top place's own website is a source", () => {
+    const { sources } = buildPrompt('coaster landgraaf', [], [PLACE], { website: 'https://www.snowworld.com/landgraaf', description: 'Real snow and an alpine coaster.' });
+    expect(sources.map((s) => [s.n, s.title, s.host])).toEqual([[1, 'Alpine coaster: official website', 'snowworld.com'], [2, 'Alpine coaster', 'maps.flisk.si']]);
   });
 
   test('without the AI binding there is a polite error, not a broken page', async () => {

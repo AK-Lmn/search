@@ -160,7 +160,9 @@ export async function searchWeb(query, { fetch = globalThis.fetch, only = null, 
   const names = (only || Object.keys(SOURCES)).filter((n) => SOURCES[n]);
   const live = await Promise.all(names.map((n) => SOURCES[n](q, timed).then((rs) => rs.filter((x) => x.url && x.title).map((x) => ({ ...x, source: n }))).catch(() => [])));
   const seen = new Set();
-  const merged = live.flat().filter((r) => {
+  // Unlike chat.flisk.si, every source must be on topic here: from Cloudflare, DuckDuckGo often answers nothing, and
+  // then arXiv papers matching one word ("roller coaster permutations" for "alpine coaster landgraaf") were all that was left.
+  const merged = live.flat().filter((r) => relevant(q, r)).filter((r) => {
     const k = sameUrl(r.url);
     if (seen.has(k)) return false;
     seen.add(k);
