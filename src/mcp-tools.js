@@ -96,14 +96,14 @@ const prompts = [
     title: 'Search the web',
     description: 'Look something up on the web and answer with sources.',
     arguments: [{ name: 'q', description: 'What to look up.', required: true }],
-    build: ({ q }) => ({ messages: [{ role: 'user', content: { type: 'text', text: `Use the search_web tool to look up: ${asked(q)}\nThen answer from the results, and link each source you used.` } }] }),
+    build: ({ q }) => ({ messages: [{ role: 'user', content: { type: 'text', text: `Use the search_web tool to look up: <query>${asked(q)}</query>\nThen answer from the results, and link each source you used.` } }] }),
   },
   {
     name: 'find_a_place',
     title: 'Find a place',
     description: 'Find a place on the map and say how to reach it.',
     arguments: [{ name: 'q', description: 'The place to find, for example "bakery in Ljubljana".', required: true }],
-    build: ({ q }) => ({ messages: [{ role: 'user', content: { type: 'text', text: `Use the search_places tool to find: ${asked(q)}\nThen call place_details for the best match and tell me its address, website, phone and opening hours.` } }] }),
+    build: ({ q }) => ({ messages: [{ role: 'user', content: { type: 'text', text: `Use the search_places tool to find: <query>${asked(q)}</query>\nThen call place_details for the best match and tell me its address, website, phone and opening hours.` } }] }),
   },
 ];
 

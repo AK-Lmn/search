@@ -1,0 +1,134 @@
+{
+ "_": "Every place this repo touches an LLM. Written by `gel llm-surface --write`, checked by the llm-surface guard. Add \"accepted\": \"<reason>\" to an entry to accept its finding.",
+ "entries": [
+  {
+   "id": "input:src/mcp-tools.js:user:type+text+asked",
+   "kind": "input",
+   "file": "src/mcp-tools.js",
+   "line": 99,
+   "name": "user:type+text+asked",
+   "hash": "c75d7fb7",
+   "source": "user text",
+   "cap": true,
+   "fence": true,
+   "label": true
+  },
+  {
+   "id": "input:src/mcp-tools.js:user:type+text+asked#2",
+   "kind": "input",
+   "file": "src/mcp-tools.js",
+   "line": 106,
+   "name": "user:type+text+asked",
+   "hash": "4898dfde",
+   "source": "user text",
+   "cap": true,
+   "fence": true,
+   "label": true
+  },
+  {
+   "id": "prompt:src/overview.js:SYSTEM",
+   "kind": "prompt",
+   "file": "src/overview.js",
+   "line": 27,
+   "name": "SYSTEM",
+   "hash": "d7b052d1",
+   "system": true,
+   "chars": 1146,
+   "safety": true,
+   "refusal": true
+  },
+  {
+   "id": "input:src/overview.js:user:q+list",
+   "kind": "input",
+   "file": "src/overview.js",
+   "line": 50,
+   "name": "user:q+list",
+   "hash": "b6e29c80",
+   "source": "fetched or tool output",
+   "cap": true,
+   "fence": true,
+   "label": true
+  },
+  {
+   "id": "call:src/overview.js:workers-ai",
+   "kind": "call",
+   "file": "src/overview.js",
+   "line": 106,
+   "name": "workers-ai",
+   "hash": "8c78646d",
+   "stream": true
+  },
+  {
+   "id": "sink:src/overview.js:user:send",
+   "kind": "sink",
+   "file": "src/overview.js",
+   "line": 121,
+   "name": "user:send",
+   "hash": "184d7e36",
+   "type": "user",
+   "from": "stream",
+   "confirm": null,
+   "scrub": true
+  },
+  {
+   "id": "sink:src/overview.js:user:send#2",
+   "kind": "sink",
+   "file": "src/overview.js",
+   "line": 129,
+   "name": "user:send",
+   "hash": "184d7e36",
+   "type": "user",
+   "from": "stream",
+   "confirm": null,
+   "scrub": true
+  },
+  {
+   "id": "sink:src/overview.js:user:send#3",
+   "kind": "sink",
+   "file": "src/overview.js",
+   "line": 133,
+   "name": "user:send",
+   "hash": "936a0b89",
+   "type": "user",
+   "from": "stream",
+   "confirm": null,
+   "scrub": true
+  },
+  {
+   "id": "sink:src/overview.js:user:send#4",
+   "kind": "sink",
+   "file": "src/overview.js",
+   "line": 134,
+   "name": "user:send",
+   "hash": "e3fd04bc",
+   "type": "user",
+   "from": "stream",
+   "confirm": null,
+   "scrub": true
+  },
+  {
+   "id": "sink:src/overview.js:user:send#5",
+   "kind": "sink",
+   "file": "src/overview.js",
+   "line": 135,
+   "name": "user:send",
+   "hash": "c917f5e5",
+   "type": "user",
+   "from": "stream",
+   "confirm": null,
+   "scrub": true
+  },
+  {
+   "id": "sink:src/overview.js:user:Response",
+   "kind": "sink",
+   "file": "src/overview.js",
+   "line": 137,
+   "name": "user:Response",
+   "hash": "36f82188",
+   "type": "user",
+   "from": "stream",
+   "confirm": null,
+   "scrub": true
+  }
+ ]
+}
