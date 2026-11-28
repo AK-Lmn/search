@@ -27,6 +27,7 @@ const host = (u) => {
 export const SYSTEM = `You write the short AI overview shown above search results, like a search engine does.
 Rules:
 - Use ONLY facts written in the numbered sources. If a detail is not in a source, leave it out. Never guess, never add general knowledge.
+- Use ONLY facts that help answer the query. A source may mention unrelated things (a camp site, a painting, an airport): leave those out, even though they are cited.
 - EVERY sentence and EVERY bullet ends with its source number, like [1] or [2][3].
 - Answer in the same language as the query.
 - Start with the answer itself in 1-2 sentences, no preamble, no heading. Bold the key name once with **bold**.
@@ -68,7 +69,7 @@ export function pieceOf(line) {
 }
 
 const event = (name, data) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
-const cacheKey = (q) => new Request(`https://search.flisk.si/cache/overview/v3?q=${encodeURIComponent(q.toLowerCase())}`);
+const cacheKey = (q) => new Request(`https://search.flisk.si/cache/overview/v4?q=${encodeURIComponent(q.toLowerCase())}`);
 
 export function overviewResponse(query, env = {}, { fetch = globalThis.fetch, cache = globalThis.caches?.default, waitUntil = () => {}, searx = null } = {}) {
   const q = cleanQuery(query);

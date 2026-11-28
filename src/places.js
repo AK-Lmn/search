@@ -109,12 +109,31 @@ export function joined(q) {
 const MINOR = /^(highway=(bus_stop|platform|service|footway|path|track|cycleway|steps|pedestrian)|railway=(stop|platform|halt|tram_stop|subway_entrance)|public_transport=.*|amenity=(parking|parking_entrance|parking_space|bicycle_parking|motorcycle_parking)|entrance=.*)$/;
 const STREETISH = /\b(street|st|road|rd|avenue|ave|ulica|cesta|straat|weg|strasse|straße|rue|via|calle)\b/i;
 
+// "coffee near Ljubljana": the words before "near"/"in" say what to find, the rest only where. A place matches the
+// topic when a topic word is in its name or kind (a cafe counts for coffee). Without this, "Camping & Camper Stop near
+// Ljubljana" came first for coffee: its name holds the "where" half.
+const AREA = /^(.+?)\s+(?:near|in|around|close to|by)\s+(.+)$/i;
+const FILLER = new Set(['the', 'a', 'an', 'best', 'good', 'top', 'cheap', 'open', 'nearby', 'me', 'my', 'some', 'places', 'place']);
+const ALSO = { coffee: ['cafe', 'café', 'coffee shop'], cafe: ['coffee'], pizza: ['pizzeria'], pizzeria: ['pizza'], beer: ['pub', 'bar', 'biergarten'], pub: ['bar'], hotel: ['hostel', 'guest house', 'motel'], food: ['restaurant', 'fast food'] };
+export function topicOf(q) {
+  const m = AREA.exec(String(q).trim());
+  const what = (m ? m[1] : String(q)).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
+  const words = what.filter((w) => !FILLER.has(w));
+  return { words, area: Boolean(m) };
+}
+const onTopic = (topic, p) => {
+  const hay = `${p.name} ${p.kind}`.toLowerCase();
+  return topic.words.some((w) => hay.includes(w) || (ALSO[w] || []).some((a) => hay.includes(a)));
+};
+
 export function rankPlaces(q, places) {
   const sq = squash(q);
   const wantsStreet = STREETISH.test(q);
+  const topic = topicOf(q);
   const score = (p, i) => {
     const n = squash(p.name);
     let s = -i * 0.1; // Photon's own order breaks ties
+    if (topic.area && topic.words.length) s += onTopic(topic, p) ? 2 : -2;
     if (n === sq) s += 3;
     else if (n.startsWith(sq) || n.includes(sq)) s += 2;
     else if (sq.includes(n) && n.length >= 4) s += 1;

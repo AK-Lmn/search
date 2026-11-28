@@ -2,6 +2,8 @@
 // maps.flisk.si embeds (/embed). Server-rendered HTML, no framework, no build step.
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// "1 web result", "2 web results".
+export const countOf = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 // JSON inside a <script>: "</script>" in a value must not close the tag.
 export const jsonScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '');
 
@@ -186,9 +188,9 @@ export function resultsPage({ q, tab, web, places, tile, chat, maps }) {
   if (t === 'places') {
     main = `<main class="res one"><div>${places.length ? placesCard({ q, places, maps, tile, limit: 20 }) : `<p class="empty"><b>No places found for “${esc(q)}”.</b></p>`}</div></main>`;
   } else if (t === 'web') {
-    main = `<main class="res one"><div><p class="meta">${web.length} results</p>${webList}${askCard(chat, q)}</div></main>`;
+    main = `<main class="res one"><div><p class="meta">${countOf(web.length, 'result')}</p>${webList}${askCard(chat, q)}</div></main>`;
   } else {
-    main = `<main class="res${places.length ? '' : ' one'}"><div>${web.length || places.length ? overviewBox(q, chat, maps) : ''}<p class="meta">${web.length} web results${places.length ? `, ${places.length} places` : ''}</p>${webList}</div>${places.length ? `<aside>${placesCard({ q, places, maps, tile })}${askCard(chat, q)}</aside>` : ''}</main>`;
+    main = `<main class="res${places.length ? '' : ' one'}"><div>${web.length || places.length ? overviewBox(q, chat, maps) : ''}<p class="meta">${countOf(web.length, 'web result')}${places.length ? `, ${countOf(places.length, 'place')}` : ''}</p>${webList}</div>${places.length ? `<aside>${placesCard({ q, places, maps, tile })}${askCard(chat, q)}</aside>` : ''}</main>`;
     if (!places.length) main = main.replace('</div></main>', `${askCard(chat, q)}</div></main>`);
   }
   return shell(`${q} - search.flisk.si`, `<header class="top"><a class="logo" href="/">${ICON.search(24)}<b>search<span>.</span>flisk</b></a>${searchBox(q, chat)}</header>${tabs}${main}${ADV_SCRIPT(chat)}`);
