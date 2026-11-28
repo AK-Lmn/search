@@ -30,6 +30,12 @@ describe('SearXNG source', () => {
     expect(call.auth).toBe(`Bearer ${TOKEN}`);
   });
 
+  test('redirect stubs with no real host are dropped', async () => {
+    const stub = { title: 'Alpine coaster landgraaf', url: 'http:///go/v1/AX_H', content: 'alpine coaster landgraaf' };
+    const r = await searchWeb('alpine coaster landgraaf', { fetch: fakeFetch([], { results: [stub, HIT] }), cache: null, searx: SEARX });
+    expect(r.results.map((x) => x.url)).toEqual(['https://rcdb.com/13251.htm']);
+  });
+
   test('without the config no request goes to it', async () => {
     const calls = [];
     await searchWeb('alpine coaster landgraaf', { fetch: fakeFetch(calls), cache: null });

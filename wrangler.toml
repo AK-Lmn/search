@@ -14,8 +14,9 @@ binding = "AI"
 PUBLIC_ORIGIN = "https://search.flisk.si"
 MAPS_ORIGIN = "https://maps.flisk.si"   # the only page allowed to frame /embed and receive its messages
 CHAT_ORIGIN = "https://chat.flisk.si"   # Advanced search opens chat.flisk.si/?mode=search&q=
-# SEARXNG_URL = "https://searx.example.northflank.app"   # optional: our SearXNG (flisk-sh/searx) for real web results.
-#   Its token is a secret: bunx wrangler@4 secret put SEARXNG_TOKEN (the same value as FLISK_SEARX_TOKEN there).
+# Our SearXNG (flisk-sh/searx) on an E2B sandbox that wakes on request: real web results from Bing and Brave.
+# Used only once the SEARXNG_TOKEN secret is set too (bunx wrangler@4 secret put SEARXNG_TOKEN < token, see searx's e2b/README.md).
+SEARXNG_URL = "https://8080-i7lt8r367fctm9yg08v2m.e2b-foxtrot.dev"
 # OVERVIEW_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"   # optional: a cheaper model than the default mistral-small-3.1-24b
 
 # Local: bunx wrangler@4 dev --port 8788 --var MAPS_ORIGIN:http://localhost:8787 --var PUBLIC_ORIGIN:http://localhost:8788

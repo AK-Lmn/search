@@ -60,6 +60,7 @@ export function relevant(q, r) {
 
 
 const TIMEOUT_MS = 4000;
+const SEARX_TIMEOUT_MS = 6000;
 const UA = { 'user-agent': 'flisk-search/1.0 (+https://search.flisk.si)' };
 const json = async (fetch, url, init) => {
   const r = await fetch(url, { ...init, headers: { ...UA, accept: 'application/json', ...(init?.headers || {}) } });
@@ -78,7 +79,8 @@ const SOURCES = {
   searxng: async (q, fetch, searx) => {
     if (!searx) return [];
     const j = await json(fetch, `${searx.url}/search?format=json&safesearch=1&q=${encodeURIComponent(q)}`, { headers: { authorization: `Bearer ${searx.token}` } });
-    return (j?.results || []).slice(0, MAX_RESULTS * 2).map((x) => ({ title: text(x.title, 120), url: safeUrl(x.url), snippet: text(x.content, 300) }));
+    // Some engines answer with redirect stubs like "http:///go/v1/..." that lead nowhere: keep only links with a real host.
+    return (j?.results || []).slice(0, MAX_RESULTS * 2).map((x) => ({ title: text(x.title, 120), url: safeUrl(x.url), snippet: text(x.content, 300) })).filter((x) => /^https?:\/\/[^/?#]+\.[^/?#]+/.test(x.url));
   },
   wikipedia: async (q, fetch) => {
     const j = await json(fetch, `https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=${MAX_RESULTS}&srsearch=${encodeURIComponent(q)}`);
@@ -168,9 +170,10 @@ export async function searchWeb(query, { fetch = globalThis.fetch, only = null, 
   if (!q) return { error: 'the search needs words to look for' };
   const saved = await cacheGet(cache, q);
   if (saved?.length) return { results: saved, cached: true };
-  const timed = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  // searx sleeps on E2B when idle and its first answer after that takes about 1 s longer, so it gets more time.
+  const timed = (ms) => (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
   const names = (only || Object.keys(SOURCES)).filter((n) => SOURCES[n]);
-  const live = await Promise.all(names.map((n) => SOURCES[n](q, timed, searx).then((rs) => rs.filter((x) => x.url && x.title).map((x) => ({ ...x, source: n }))).catch(() => [])));
+  const live = await Promise.all(names.map((n) => SOURCES[n](q, timed(n === 'searxng' ? SEARX_TIMEOUT_MS : TIMEOUT_MS), searx).then((rs) => rs.filter((x) => x.url && x.title).map((x) => ({ ...x, source: n }))).catch(() => [])));
   const seen = new Set();
   // Unlike chat.flisk.si, every source must be on topic here: from Cloudflare, DuckDuckGo often answers nothing, and
   // then arXiv papers matching one word ("roller coaster permutations" for "alpine coaster landgraaf") were all that was left.
