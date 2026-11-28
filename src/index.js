@@ -7,7 +7,7 @@
 //   GET /api/overview     Server-Sent Events: the AI overview (steps, sources, streamed text) for ?q=
 //   GET /api/details      { website, phone, hours, photos, ... }  for the place card (?osm=W1&name=&town=&lat=&lon=)
 // No database, no keys: free public sources, answers cached in the Cache API.
-import { searchWeb, cleanQuery } from './web.js';
+import { searchWeb, cleanQuery, searxFrom } from './web.js';
 import { searchPlaces, reversePlace, coord, tileFor } from './places.js';
 import { homePage, resultsPage, embedPage } from './page.js';
 import { placeDetails } from './details.js';
@@ -53,6 +53,7 @@ async function both(q, url, deps) {
 }
 
 export async function handle(request, env = {}, deps = {}) {
+  deps = { searx: searxFrom(env), ...deps };
   const url = new URL(request.url);
   const o = origins(env);
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
