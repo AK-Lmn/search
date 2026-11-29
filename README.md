@@ -9,6 +9,13 @@ Search the web and the map in one box. A Cloudflare Worker with no database, no 
 
 API: `/api/search?q=`, `/api/places?q=&lat=&lon=`, `/api/reverse?lat=&lon=` (public JSON, CORS open).
 
+## Make it the default search engine
+
+The site publishes an OpenSearch descriptor at `https://search.flisk.si/opensearch.xml` (search template `https://search.flisk.si/?q={searchTerms}`), and every page advertises it with a `<link rel="search">` tag.
+
+- **Dia** (and any Chromium browser): open `https://search.flisk.si`, then go to Settings, Search engine, Manage search engines. The site should appear under "Add search engine" (or add it by hand: name `flisk search`, keyword `flisk`, URL `https://search.flisk.si/?q=%s`). Then choose "Make default".
+- **Firefox**: open the site and use the address bar's "Add search engine" entry.
+
 ## Use it from Claude
 
 A read-only remote MCP server at `https://search.flisk.si/mcp` (JSON-RPC 2.0 over HTTP POST, no account, no keys). Tools: `search_web`, `search_places`, `reverse_geocode`, `place_details`. Prompts: `search_the_web`, `find_a_place`.
