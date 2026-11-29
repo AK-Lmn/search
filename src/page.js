@@ -1,5 +1,6 @@
 // The pages of search.flisk.si: the home page, the results page (web + places) and the mini search bar that
 // maps.flisk.si embeds (/embed). Server-rendered HTML, no framework, no build step.
+import { SEARCH_LINK } from './opensearch.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // "1 web result", "2 web results".
@@ -75,7 +76,7 @@ main.res.one{grid-template-columns:minmax(0,650px)}
 .empty{color:#4d5156}.empty b{color:#202124}
 `;
 
-const shell = (title, body, { bar = true, extraHead = '' } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="search.flisk.si: search the web and the map in one box. Free, no sign-in, no tracking ads."><link rel="icon" href="${FAVICON}">${FONTS}<style>${CSS}${bar ? OV_CSS : ''}</style>${extraHead}</head><body>${bar ? BAR : ''}${body}</body></html>`;
+const shell = (title, body, { bar = true, extraHead = '' } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="search.flisk.si: search the web and the map in one box. Free, no sign-in, no tracking ads."><link rel="icon" href="${FAVICON}">${bar ? SEARCH_LINK : ''}${FONTS}<style>${CSS}${bar ? OV_CSS : ''}</style>${extraHead}</head><body>${bar ? BAR : ''}${body}</body></html>`;
 
 const searchBox = (q, chat, autofocus = false) => `<form class="box" action="/" method="get" role="search"><input name="q" value="${esc(q)}" aria-label="Search" placeholder="Search the web and the map" autocomplete="off"${autofocus ? ' autofocus' : ''}><a class="ib adv" href="${esc(chatLink(chat, q))}" title="Advanced search with chat.flisk.si" aria-label="Advanced search with chat.flisk.si" data-adv>${ICON.sparkle(20)}</a><button class="ib go" type="submit" aria-label="Search">${ICON.search(20)}</button></form>`;
 // The advanced-search link follows what is typed, so it always asks chat the current words.
