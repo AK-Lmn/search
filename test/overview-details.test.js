@@ -142,3 +142,52 @@ describe('place details', () => {
     expect((await handle(new Request('https://search.flisk.si/api/details'), {}, { cache: null })).status).toBe(400);
   });
 });
+
+describe('dogfood 2026-11-29: "coffee near Ljubljana"', () => {
+  const { titled } = require('../src/web.js');
+  const { rankPlaces, topicOf } = require('../src/places.js');
+  const { countOf } = require('../src/page.js');
+
+  test('a Wikipedia page counts only with a topic word in its title', () => {
+    expect(titled('coffee near Ljubljana', { title: 'Brussels Airport' })).toBe(false);
+    expect(titled('coffee near Ljubljana', { title: 'Coffee culture in Ljubljana' })).toBe(true);
+  });
+
+  test('the web search drops closest-page Wikipedia results that only mention the words', async () => {
+    const fetch = async (url) => {
+      if (String(url).includes('wikipedia.org')) return Response.json({ query: { search: [{ title: 'Brussels Airport', snippet: 'a Starbucks coffee shop; flights to Ljubljana' }, { title: 'Ljubljana', snippet: 'coffee houses line the river in Ljubljana' }] } });
+      return new Response('', { status: 503 });
+    };
+    const r = await searchWeb('coffee near Ljubljana', { fetch, cache: null, only: ['wikipedia'] });
+    expect(r.results.map((x) => x.title)).toEqual(['Ljubljana']);
+  });
+
+  test('places: the topic before "near" wins over a name holding the "where" half', () => {
+    const places = [
+      { name: 'Camping & Camper Stop near Ljubljana', kind: 'Camp site', tag: 'tourism=camp_site' },
+      { name: 'COFFEE PARK', kind: 'Bar', tag: 'amenity=bar' },
+      { name: 'Renaissance Specialty', kind: 'Cafe', tag: 'amenity=cafe' },
+    ];
+    const ranked = rankPlaces('coffee near Ljubljana', places).map((p) => p.name);
+    expect(ranked[ranked.length - 1]).toBe('Camping & Camper Stop near Ljubljana');
+    expect(ranked.slice(0, 2).sort()).toEqual(['COFFEE PARK', 'Renaissance Specialty']);
+    expect(topicOf('best pizza in Ljubljana')).toEqual({ words: ['pizza'], area: true });
+  });
+
+  test('counts are singular for one', () => {
+    expect(countOf(1, 'web result')).toBe('1 web result');
+    expect(countOf(4, 'place')).toBe('4 places');
+  });
+});
+
+describe('dogfood 2026-11-29: addresses', () => {
+  const { toPlace } = require('../src/places.js');
+  test('a bike route is not used as the street', () => {
+    const f = { geometry: { coordinates: [6.0218, 50.8748] }, properties: { name: 'SnowWorld Landgraaf', street: 'MTB route Parkstad Halfpipe', postcode: '6372 XH', city: 'Landgraaf', country: 'Netherlands', osm_type: 'W', osm_id: 283482300, osm_key: 'leisure', osm_value: 'sports_centre' } };
+    expect(toPlace(f).address).toBe('6372 XH Landgraaf, Netherlands');
+  });
+  test('real streets stay, including French "Route de"', () => {
+    const f = { geometry: { coordinates: [4.8, 45.7] }, properties: { name: 'Boulangerie', street: 'Route de Lyon', housenumber: '12', city: 'Vienne', country: 'France' } };
+    expect(toPlace(f).address).toBe('Route de Lyon 12, Vienne, France');
+  });
+});

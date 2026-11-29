@@ -45,8 +45,19 @@ export function parseDuckDuckGo(html) {
 }
 
 // Words that say nothing about the topic ("latest", "how", "the"): they never count as a match.
-const GENERIC = new Set('the and for with from about what who whom when where why how which that this are was were has have had can will would should could does did into over latest new newest best top news today now current recent'.split(' '));
+const GENERIC = new Set('the and for with from about what who whom when where why how which that this are was were has have had can will would should could does did into over latest new newest best top news today now current recent in at on of to by near nearby around me my'.split(' '));
 const topicWords = (q) => [...new Set(String(q).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])].filter((w) => !GENERIC.has(w));
+
+// Sources that answer with their closest page rather than a search of the web: Wikipedia matches words anywhere in a
+// long article, so "coffee near Ljubljana" brought back "Brussels Airport" (a Starbucks by the check-in desks). From
+// these, a page counts only when a topic word is in its title.
+const CLOSEST_PAGE = new Set(['wikipedia', 'github', 'hackernews', 'stackoverflow', 'arxiv']);
+export function titled(q, r) {
+  const words = topicWords(q);
+  if (!words.length) return true;
+  const have = new Set(String(r.title).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []);
+  return words.some((w) => have.has(w));
+}
 
 // Some sources (Wikipedia, GitHub) always answer with their closest page, even a wrong one ("latest bun release" ->
 // "The Latest", a repo that says "bundle"). A wrong source is worse than none: keep a result only when whole words of
@@ -149,7 +160,7 @@ const sameUrl = (u) => String(u).toLowerCase().replace(/^https?:\/\/(www\.)?/, '
 
 // ---- cache: the Cache API of the Worker's data centre (free, no binding, nothing to create) ----
 const CACHE_SECONDS = 3600;
-const cacheKey = (q) => new Request(`https://search.flisk.si/cache/web/v2?q=${encodeURIComponent(q.toLowerCase())}`);
+const cacheKey = (q) => new Request(`https://search.flisk.si/cache/web/v3?q=${encodeURIComponent(q.toLowerCase())}`);
 async function cacheGet(cache, q) {
   try {
     const hit = await cache?.match(cacheKey(q));
@@ -177,7 +188,7 @@ export async function searchWeb(query, { fetch = globalThis.fetch, only = null, 
   const seen = new Set();
   // Unlike chat.flisk.si, every source must be on topic here: from Cloudflare, DuckDuckGo often answers nothing, and
   // then arXiv papers matching one word ("roller coaster permutations" for "alpine coaster landgraaf") were all that was left.
-  const merged = live.flat().filter((r) => relevant(q, r)).filter((r) => {
+  const merged = live.flat().filter((r) => relevant(q, r) && (!CLOSEST_PAGE.has(r.source) || titled(q, r))).filter((r) => {
     const k = sameUrl(r.url);
     if (seen.has(k)) return false;
     seen.add(k);

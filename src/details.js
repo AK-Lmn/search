@@ -188,7 +188,7 @@ async function commonsNear(lat, lon, fetch) {
 const hoursLines = (h) => clip(h, 400).split(/\s*;\s*/).filter(Boolean).slice(0, 8);
 
 export async function placeDetails({ osm = '', name = '', town = '', lat = null, lon = null }, { fetch = globalThis.fetch, cache = globalThis.caches?.default, searx = null } = {}) {
-  const key = new Request(`https://search.flisk.si/cache/details/v1?osm=${encodeURIComponent(osm)}&n=${encodeURIComponent(squash(name))}&t=${encodeURIComponent(squash(town))}&ll=${lat?.toFixed?.(3)},${lon?.toFixed?.(3)}`);
+  const key = new Request(`https://search.flisk.si/cache/details/v2?osm=${encodeURIComponent(osm)}&n=${encodeURIComponent(squash(name))}&t=${encodeURIComponent(squash(town))}&ll=${lat?.toFixed?.(3)},${lon?.toFixed?.(3)}`);
   try {
     const hit = await cache?.match(key);
     if (hit) return await hit.json();
@@ -226,6 +226,8 @@ export async function placeDetails({ osm = '', name = '', town = '', lat = null,
     description: wiki?.text || site?.description || '',
     descriptionFrom: wiki?.text ? { name: 'Wikipedia', url: wiki.url } : site?.description ? { name: hostOf(website), url: website } : null,
     wheelchair: ['yes', 'no', 'limited'].includes(tags.wheelchair) ? tags.wheelchair : '',
+    // The place's own address tags beat the geocoder's guess (which can be a nearby route, see places.js).
+    address: tags['addr:street'] ? clip([[tags['addr:street'], tags['addr:housenumber']].filter(Boolean).join(' '), [tags['addr:postcode'], tags['addr:city']].filter(Boolean).join(' ')].filter(Boolean).join(', '), 200) : '',
     photos: photos.slice(0, MAX_PHOTOS),
   };
   try {

@@ -23,13 +23,18 @@ const kindOf = (p) => {
 };
 
 // One Photon feature -> { name, address, kind, lat, lon, osm }.
+// Photon gives a building with no address of its own the nearest named way as its "street", and that can be a bike or
+// ski route: SnowWorld Landgraaf came out at "MTB route Parkstad Halfpipe". A route is not a street, so it is dropped.
+const ROUTE_NAME = /\b(?:mtb|cycle|bike|bicycle|hiking|walking|ski|nordic|running)[\s-]+(?:route|trail|path|loop)\b|\btrail\b|\bpiste\b|\bloipe\b/i;
+export const streetOf = (p) => (ROUTE_NAME.test(String(p.street || '')) ? '' : [p.street, p.housenumber].filter(Boolean).join(' '));
+
 export function toPlace(f) {
   const p = f?.properties || {};
   const [lon, lat] = f?.geometry?.coordinates || [];
   const la = coord(lat, 90);
   const lo = coord(lon, 180);
   if (la == null || lo == null) return null;
-  const street = [p.street, p.housenumber].filter(Boolean).join(' ');
+  const street = streetOf(p);
   const town = [p.postcode, p.city || p.town || p.village || p.district].filter(Boolean).join(' ');
   const name = clip(p.name || street || town || p.state || p.country, 120);
   if (!name) return null;
@@ -109,12 +114,31 @@ export function joined(q) {
 const MINOR = /^(highway=(bus_stop|platform|service|footway|path|track|cycleway|steps|pedestrian)|railway=(stop|platform|halt|tram_stop|subway_entrance)|public_transport=.*|amenity=(parking|parking_entrance|parking_space|bicycle_parking|motorcycle_parking)|entrance=.*)$/;
 const STREETISH = /\b(street|st|road|rd|avenue|ave|ulica|cesta|straat|weg|strasse|straße|rue|via|calle)\b/i;
 
+// "coffee near Ljubljana": the words before "near"/"in" say what to find, the rest only where. A place matches the
+// topic when a topic word is in its name or kind (a cafe counts for coffee). Without this, "Camping & Camper Stop near
+// Ljubljana" came first for coffee: its name holds the "where" half.
+const AREA = /^(.+?)\s+(?:near|in|around|close to|by)\s+(.+)$/i;
+const FILLER = new Set(['the', 'a', 'an', 'best', 'good', 'top', 'cheap', 'open', 'nearby', 'me', 'my', 'some', 'places', 'place']);
+const ALSO = { coffee: ['cafe', 'café', 'coffee shop'], cafe: ['coffee'], pizza: ['pizzeria'], pizzeria: ['pizza'], beer: ['pub', 'bar', 'biergarten'], pub: ['bar'], hotel: ['hostel', 'guest house', 'motel'], food: ['restaurant', 'fast food'] };
+export function topicOf(q) {
+  const m = AREA.exec(String(q).trim());
+  const what = (m ? m[1] : String(q)).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
+  const words = what.filter((w) => !FILLER.has(w));
+  return { words, area: Boolean(m) };
+}
+const onTopic = (topic, p) => {
+  const hay = `${p.name} ${p.kind}`.toLowerCase();
+  return topic.words.some((w) => hay.includes(w) || (ALSO[w] || []).some((a) => hay.includes(a)));
+};
+
 export function rankPlaces(q, places) {
   const sq = squash(q);
   const wantsStreet = STREETISH.test(q);
+  const topic = topicOf(q);
   const score = (p, i) => {
     const n = squash(p.name);
     let s = -i * 0.1; // Photon's own order breaks ties
+    if (topic.area && topic.words.length) s += onTopic(topic, p) ? 2 : -2;
     if (n === sq) s += 3;
     else if (n.startsWith(sq) || n.includes(sq)) s += 2;
     else if (sq.includes(n) && n.length >= 4) s += 1;
@@ -185,7 +209,7 @@ export async function searchPlaces(q, { lat = null, lon = null, limit = MAX_PLAC
   let down = false;
   const ask = (text, cc) => {
     const url = `${PHOTON}/api/?lang=en&limit=15&q=${encodeURIComponent(text)}${cc ? `&countrycode=${cc}` : ''}${near}`;
-    return cached(cache, `https://search.flisk.si/cache/places/v2?${url.split('?')[1].toLowerCase()}`, async () => {
+    return cached(cache, `https://search.flisk.si/cache/places/v3?${url.split('?')[1].toLowerCase()}`, async () => {
       const j = await photon(fetch, url);
       if (!j) down = true;
       return parsePhoton(j, 15);
