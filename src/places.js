@@ -135,6 +135,7 @@ export function rankPlaces(q, places) {
   const sq = squash(q);
   const wantsStreet = STREETISH.test(q);
   const topic = topicOf(q);
+  const foreign = /[^\u0000-\u024F\s]/.test(q);
   const score = (p, i) => {
     const n = squash(p.name);
     let s = -i * 0.1; // Photon's own order breaks ties
@@ -142,7 +143,8 @@ export function rankPlaces(q, places) {
     if (n === sq) s += 3;
     else if (n.startsWith(sq) || n.includes(sq)) s += 2;
     else if (sq.includes(n) && n.length >= 4) s += 1;
-    if (n === sq && /^place=(city|town|municipality|village)$/.test(p.tag)) s += 1; // a city called exactly what you typed beats a shop with the same name
+    // Photon answers in English, so a city searched for as Харків comes back named Kharkiv: for a non-Latin query any city counts.
+    if (/^place=(city|town|municipality)$/.test(p.tag)) s += foreign ? 4 : n === sq ? 1 : 0; // 4 outweighs an exact-name shop (+3.5)
     if (MINOR.test(p.tag) && !wantsStreet) s -= 4;
     if (/^(leisure|tourism|amenity|shop|historic|place|building|natural)=/.test(p.tag)) s += 0.5;
     return s;
