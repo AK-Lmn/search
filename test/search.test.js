@@ -135,6 +135,11 @@ describe('places: what people type', () => {
     expect(rankPlaces('Харків', parsePhoton(F, 15)).map((p) => p.kind)).toEqual(['City', 'Supermarket']);
   });
 
+  test('a Ukrainian query finds the city even though Photon names it in English', () => {
+    const F = { features: [f('Харків', 'shop', 'supermarket', 'Пісочин', 36.2, 50.0), f('Kharkiv', 'place', 'city', 'Kharkiv', 36.23, 49.99)] };
+    expect(rankPlaces('Харків', parsePhoton(F, 15)).map((p) => p.kind)).toEqual(['City', 'Supermarket']);
+  });
+
   test('a town after the name: "Snow World rucphen" finds SnowWorld Rucphen-Breda', async () => {
     const asked = [];
     const RUC = { features: [f('SnowWorld Rucphen-Breda', 'leisure', 'sports_centre', 'Rucphen', 4.56, 51.53), f('Rucphen', 'place', 'town', 'Rucphen', 4.55, 51.53)] };
