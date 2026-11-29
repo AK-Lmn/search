@@ -130,6 +130,11 @@ describe('places: what people type', () => {
     expect(r.at(-1)).not.toContain('Sports centre');
   });
 
+  test('a city named exactly what you typed beats a shop with the same name (Харків, Київ, Одеса)', () => {
+    const F = { features: [f('Харків', 'shop', 'supermarket', 'Пісочин', 36.2, 50.0), f('Харків', 'place', 'city', 'Харків', 36.23, 49.99)] };
+    expect(rankPlaces('Харків', parsePhoton(F, 15)).map((p) => p.kind)).toEqual(['City', 'Supermarket']);
+  });
+
   test('a town after the name: "Snow World rucphen" finds SnowWorld Rucphen-Breda', async () => {
     const asked = [];
     const RUC = { features: [f('SnowWorld Rucphen-Breda', 'leisure', 'sports_centre', 'Rucphen', 4.56, 51.53), f('Rucphen', 'place', 'town', 'Rucphen', 4.55, 51.53)] };
