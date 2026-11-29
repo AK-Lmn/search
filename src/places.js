@@ -201,6 +201,36 @@ export const fromNominatim = (j) =>
   };
 const nominatim = async (fetch, path) => fromNominatim(await getJson(fetch, `${NOMINATIM}${path}${path.includes('?') ? '&' : '?'}format=geocodejson&addressdetails=1&accept-language=en`));
 
+// Places people know by a name OpenStreetMap does not have. Photon only knows the map's name, so a search for the
+// known name also asks for the map's name (`ask`), and a place found that way, within 1 km of `at`, is shown under
+// the known name. `names` are what people type; any of them, or a long enough part of one, matches.
+// Better still is to fix the name on OpenStreetMap itself; until then, an entry here. maps.flisk.si keeps the same
+// list (public/trips.js, `aka`) so the place card shows the known name too.
+export const KNOWN = [
+  {
+    name: 'Recreatieboerderij De Kleine Biesbosch',
+    names: ['Recreatieboerderij De Kleine Biesbosch', 'De Kleine Biesbosch', 'Kleine Biesbosch'],
+    ask: 'Recreatieparadijs De Belhamel',
+    mapName: 'Recreatieparadijs De Belhamel',
+    kind: 'Recreation farm',
+    at: { lat: 51.71017, lon: 4.71291 },
+  },
+];
+const near = (p, at) => Math.abs(p.lat - at.lat) < 0.01 && Math.abs(p.lon - at.lon) < 0.015; // ~1 km
+
+// The KNOWN entries a query means: "kleine biesbosch", "De Kleine Biesbosch Lage Zwaluwe", not "biesbosch" alone.
+export function knownFor(q) {
+  const sq = squash(q);
+  if (sq.length < 8) return [];
+  return KNOWN.filter((k) => k.names.some((n) => sq.includes(squash(n)) || (squash(n).includes(sq) && sq.length >= 12)));
+}
+
+// A place the map has under its own name -> the name people know it by.
+export function renamed(p, known = KNOWN) {
+  const k = known.find((x) => squash(x.mapName) === squash(p.name) && near(p, x.at));
+  return k ? { ...p, name: k.name, kind: k.kind || p.kind, mapName: p.name } : p;
+}
+
 // Places matching `q`, nearest to (lat, lon) first when the map gives a centre (rounded to ~1 km for the cache key).
 // A country in the words becomes Photon's countrycode filter, and "Snow World" is also asked as "SnowWorld".
 export async function searchPlaces(q, { lat = null, lon = null, limit = MAX_PLACES, fetch = globalThis.fetch, cache = globalThis.caches?.default, nominatimGap = 1100 } = {}) {
@@ -218,8 +248,9 @@ export async function searchPlaces(q, { lat = null, lon = null, limit = MAX_PLAC
       return parsePhoton(j, 15);
     });
   };
-  const variants = [words, joined(words)].filter(Boolean);
-  let found = (await Promise.all(variants.map((v) => ask(v, country)))).flat();
+  const known = knownFor(words);
+  const variants = [words, joined(words), ...known.map((k) => k.ask)].filter(Boolean);
+  let found = (await Promise.all(variants.map((v) => ask(v, country)))).flat().map((p) => renamed(p));
   if (!found.length && country && !down) found = await ask(raw, ''); // the "country" was part of a name after all
   if (!found.length && down) {
     const viaNominatim = (text) => {
@@ -242,7 +273,7 @@ export async function searchPlaces(q, { lat = null, lon = null, limit = MAX_PLAC
       }
     }
   }
-  return rankPlaces(words, found).slice(0, limit).map(publicPlace);
+  return rankPlaces(words, found.map((p) => renamed(p))).slice(0, limit).map(publicPlace);
 }
 
 // What is at this point: the nearest named place.
@@ -251,7 +282,7 @@ export async function reversePlace(lat, lon, { fetch = globalThis.fetch, cache =
   const url = `${PHOTON}/reverse?lang=en&limit=1&lat=${lat}&lon=${lon}`;
   const [pl] = await cached(cache, `https://search.flisk.si/cache/reverse/v2?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`, async () =>
     parsePhoton((await photon(fetch, url)) || (await nominatim(fetch, `/reverse?lat=${lat}&lon=${lon}&zoom=18`)), 1));
-  return pl ? publicPlace(pl) : null;
+  return pl ? publicPlace(renamed(pl)) : null;
 }
 
 // Web Mercator tile maths, for the small map preview on the results page (one OpenStreetMap tile, pin placed exactly).
