@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { handle, csp } from '../src/index.js';
-import { parsePhoton, toPlace, coord, tileFor, splitCountry, joined, rankPlaces, searchPlaces, fromNominatim } from '../src/places.js';
+import { parsePhoton, toPlace, coord, tileFor, splitCountry, joined, rankPlaces, searchPlaces, fromNominatim, knownFor, renamed } from '../src/places.js';
 import { esc, jsonScript, chatLink, mapsPlaceLink } from '../src/page.js';
 
 const feature = (props, lon = 14.5069, lat = 46.05) => ({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lon, lat] } });
@@ -195,5 +195,31 @@ describe('places: what people type', () => {
     expect(nom).toHaveLength(2); // the words, then the one-word form
     expect(nom[0]).toContain('countrycodes=nl');
     expect(fromNominatim(null)).toBeNull();
+  });
+});
+
+describe('places known by another name', () => {
+  const belhamel = feature({ osm_type: 'W', osm_id: 42, osm_key: 'leisure', osm_value: 'playground', name: 'Recreatieparadijs De Belhamel', street: 'Brugdam', housenumber: '17', postcode: '4926 CS', city: 'Lage Zwaluwe', country: 'Netherlands' }, 4.71291, 51.71017);
+  test('the known name, or a long part of it, means the entry; a short or other word does not', () => {
+    expect(knownFor('De Kleine Biesbosch')).toHaveLength(1);
+    expect(knownFor('recreatieboerderij de kleine biesbosch lage zwaluwe')).toHaveLength(1);
+    expect(knownFor('kleine biesbosch')).toHaveLength(1);
+    expect(knownFor('biesbosch')).toHaveLength(0);
+    expect(knownFor('Efteling')).toHaveLength(0);
+  });
+  test('the map name is shown as the known name only at that spot', () => {
+    expect(renamed({ name: 'Recreatieparadijs De Belhamel', kind: 'Playground', lat: 51.71, lon: 4.713 })).toMatchObject({ name: 'Recreatieboerderij De Kleine Biesbosch', kind: 'Recreation farm', mapName: 'Recreatieparadijs De Belhamel' });
+    expect(renamed({ name: 'Recreatieparadijs De Belhamel', kind: 'Playground', lat: 52.5, lon: 4.9 }).name).toBe('Recreatieparadijs De Belhamel');
+  });
+  test('searching De Kleine Biesbosch asks Photon for De Belhamel and answers with the known name first', async () => {
+    const asked = [];
+    const fetch = async (u) => {
+      const s = String(u);
+      asked.push(decodeURIComponent(s));
+      return Response.json(s.includes('Belhamel') ? { features: [belhamel] } : { features: [] });
+    };
+    const r = await searchPlaces('De Kleine Biesbosch', { fetch, cache: null });
+    expect(asked.some((u) => u.includes('q=Recreatieparadijs De Belhamel'))).toBe(true);
+    expect(r[0]).toMatchObject({ name: 'Recreatieboerderij De Kleine Biesbosch', address: 'Brugdam 17, 4926 CS Lage Zwaluwe, Netherlands', osm: 'W42' });
   });
 });
