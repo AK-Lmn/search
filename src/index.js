@@ -19,6 +19,7 @@ import { handleMcp } from './mcp.js';
 import { searchProduct } from './mcp-tools.js';
 import { ICON_SVG, ICON_PNG_BASE64 } from './icon.js';
 import { openSearchXml, OPENSEARCH_TYPE } from './opensearch.js';
+import { ICON_16_PNG_BASE64 } from './icon-16.js';
 
 const origins = (env) => ({
   self: String(env.PUBLIC_ORIGIN || 'https://search.flisk.si').replace(/\/+$/, ''),
@@ -102,6 +103,8 @@ export async function handle(request, env = {}, deps = {}) {
     case '/icon-512.png':
     case '/favicon.ico': // the PNG: browsers and the Claude directory read PNG data at this path
       return new Response(request.method === 'HEAD' ? null : Uint8Array.from(atob(ICON_PNG_BASE64), (c) => c.charCodeAt(0)), { headers: { ...BASE_HEADERS, 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
+    case '/icon-16.png': // the search engine's icon in Dia, Chrome and Edge (they take only 16x16)
+      return new Response(request.method === 'HEAD' ? null : Uint8Array.from(atob(ICON_16_PNG_BASE64), (c) => c.charCodeAt(0)), { headers: { ...BASE_HEADERS, 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
     case '/opensearch.xml': // browsers read it to add search.flisk.si as a search engine (Dia, Chrome, Edge, Firefox)
       return new Response(request.method === 'HEAD' ? null : openSearchXml(o.self), { headers: { ...BASE_HEADERS, 'content-type': OPENSEARCH_TYPE, 'cache-control': 'public, max-age=86400' } });
     case '/icon.svg':
