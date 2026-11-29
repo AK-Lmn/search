@@ -20,6 +20,20 @@ describe('OpenSearch descriptor', () => {
     expect(xml.trimEnd().endsWith('</OpenSearchDescription>')).toBe(true);
   });
 
+  test('the icon is a 16x16 PNG, the size Chromium accepts for a search engine', async () => {
+    const xml = await (await get('/opensearch.xml')).text();
+    expect(xml).toContain('<Image width="16" height="16" type="image/png">https://search.flisk.si/icon-16.png</Image>');
+    const r = await get('/icon-16.png');
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toBe('image/png');
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    // PNG signature, then the IHDR chunk: width and height as 32-bit big-endian at bytes 16..23.
+    expect(Array.from(bytes.slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    const view = new DataView(bytes.buffer);
+    expect(view.getUint32(16)).toBe(16);
+    expect(view.getUint32(20)).toBe(16);
+  });
+
   test('HEAD answers with the headers and no body', async () => {
     const r = await get('/opensearch.xml', { method: 'HEAD' });
     expect(r.status).toBe(200);

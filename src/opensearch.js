@@ -11,7 +11,7 @@ export const openSearchXml = (origin) => {
   <Description>Search the web and the map in one box. Free, no sign-in, no tracking ads.</Description>
   <Tags>search web maps places flisk</Tags>
   <InputEncoding>UTF-8</InputEncoding>
-  <Image width="512" height="512" type="image/png">${base}/icon-512.png</Image>
+  <Image width="16" height="16" type="image/png">${base}/icon-16.png</Image>
   <Url type="text/html" method="get" template="${base}/?q={searchTerms}"/>
   <moz:SearchForm>${base}/</moz:SearchForm>
 </OpenSearchDescription>
