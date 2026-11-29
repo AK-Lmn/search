@@ -142,6 +142,7 @@ export function rankPlaces(q, places) {
     if (n === sq) s += 3;
     else if (n.startsWith(sq) || n.includes(sq)) s += 2;
     else if (sq.includes(n) && n.length >= 4) s += 1;
+    if (n === sq && /^place=(city|town|municipality|village)$/.test(p.tag)) s += 1; // a city called exactly what you typed beats a shop with the same name
     if (MINOR.test(p.tag) && !wantsStreet) s -= 4;
     if (/^(leisure|tourism|amenity|shop|historic|place|building|natural)=/.test(p.tag)) s += 0.5;
     return s;
