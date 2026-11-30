@@ -54,9 +54,13 @@ export const json = (data, status = 200) =>
 
 const near = (url) => ({ lat: coord(url.searchParams.get('lat'), 90), lon: coord(url.searchParams.get('lon'), 180) });
 
+export const PLACES_WAIT_MS = 2000;
 async function both(q, url, deps) {
   const { lat, lon } = near(url);
-  const [web, places] = await Promise.all([searchWeb(q, deps).then((r) => r.results || []), searchPlaces(q, { lat, lon, ...deps }).catch(() => [])]);
+  // Photon, when it is slow or failing, takes up to 4 s plus Nominatim's one-a-second retries, and the page used to wait for all of it
+  // even when the web results were in at once. Places get PLACES_WAIT_MS; past that the page shows the web results alone.
+  const slow = new Promise((resolve) => setTimeout(() => resolve([]), deps.placesWaitMs ?? PLACES_WAIT_MS));
+  const [web, places] = await Promise.all([searchWeb(q, deps).then((r) => r.results || []), Promise.race([searchPlaces(q, { lat, lon, ...deps }).catch(() => []), slow])]);
   return { web, places };
 }
 
