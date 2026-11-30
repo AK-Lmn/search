@@ -169,14 +169,34 @@ async function cacheGet(cache, q) {
     return null;
   }
 }
-async function cachePut(cache, q, results) {
+async function cachePut(cache, q, results, seconds = CACHE_SECONDS) {
   try {
-    await cache?.put(cacheKey(q), new Response(JSON.stringify(results), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${CACHE_SECONDS}` } }));
+    await cache?.put(cacheKey(q), new Response(JSON.stringify(results), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${seconds}` } }));
   } catch {}
 }
 
+// Settles when every job is done, or `grace` ms after the first job that brought results, whichever is first. A job still
+// running at that point is left out (its result is dropped, its own timeout ends it). Returns one array per job, [] for a late one.
+export const SOFT_GRACE_MS = 700;
+export function gather(jobs, grace) {
+  return new Promise((resolve) => {
+    const out = jobs.map(() => []);
+    let left = jobs.length;
+    let timer = null;
+    let closed = false;
+    const finish = () => { if (!closed) { closed = true; clearTimeout(timer); const done = out.map((r) => r.slice()); done.partial = left > 0; resolve(done); } };
+    if (!left) return finish();
+    jobs.forEach((job, i) => job.then((rs) => {
+      if (closed) return;
+      out[i] = rs;
+      if (rs.length && timer === null && grace >= 0) timer = setTimeout(finish, grace);
+      if (--left === 0) finish();
+    }, () => { if (!closed && --left === 0) finish(); }));
+  });
+}
+
 // Returns { results: [{ title, url, snippet, source }] } or { error }. `cache` defaults to the data centre's Cache API.
-export async function searchWeb(query, { fetch = globalThis.fetch, only = null, cache = globalThis.caches?.default, searx = null } = {}) {
+export async function searchWeb(query, { fetch = globalThis.fetch, only = null, cache = globalThis.caches?.default, searx = null, soft = SOFT_GRACE_MS } = {}) {
   const q = cleanQuery(query);
   if (!q) return { error: 'the search needs words to look for' };
   const saved = await cacheGet(cache, q);
@@ -184,7 +204,9 @@ export async function searchWeb(query, { fetch = globalThis.fetch, only = null, 
   // searx sleeps on E2B when idle and its first answer after that takes about 1 s longer, so it gets more time.
   const timed = (ms) => (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
   const names = (only || Object.keys(SOURCES)).filter((n) => SOURCES[n]);
-  const live = await Promise.all(names.map((n) => SOURCES[n](q, timed(n === 'searxng' ? SEARX_TIMEOUT_MS : TIMEOUT_MS), searx).then((rs) => rs.filter((x) => x.url && x.title).map((x) => ({ ...x, source: n }))).catch(() => [])));
+  // The page used to wait for the slowest source (arXiv or a sleeping searx: 4 to 6 s) even when the fast ones had answered in
+  // half a second. Once any source has useful results, the rest get SOFT_GRACE_MS more, then the answer goes out.
+  const live = await gather(names.map((n) => SOURCES[n](q, timed(n === 'searxng' ? SEARX_TIMEOUT_MS : TIMEOUT_MS), searx).then((rs) => rs.filter((x) => x.url && x.title && relevant(q, x)).map((x) => ({ ...x, source: n }))).catch(() => [])), soft);
   const seen = new Set();
   // Unlike chat.flisk.si, every source must be on topic here: from Cloudflare, DuckDuckGo often answers nothing, and
   // then arXiv papers matching one word ("roller coaster permutations" for "alpine coaster landgraaf") were all that was left.
@@ -197,6 +219,7 @@ export async function searchWeb(query, { fetch = globalThis.fetch, only = null, 
   const ranked = bm25Rank(q, merged).slice(0, MAX_RESULTS);
   if (!ranked.length) return { error: `no web results for "${q}"` };
   const results = ranked.map(({ title, url, snippet, source }) => ({ title, url, snippet, source }));
-  await cachePut(cache, q, results);
+  // A cut-short answer (a slow source left out) is kept 5 minutes, not an hour, so the next ask can have the full set.
+  await cachePut(cache, q, results, live.partial ? 300 : CACHE_SECONDS);
   return { results };
 }
