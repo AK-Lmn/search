@@ -51,3 +51,21 @@ describe('prompts file', () => {
     expect(buildPrompt('q', [], []).messages[0].content).toBe(SYSTEM);
   });
 });
+
+describe('places that take too long', () => {
+  test('the results page shows the web results without waiting for slow places', async () => {
+    const { handle } = await import('../src/index.js');
+    const fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('wikipedia.org')) return Response.json({ query: { search: [{ title: 'Ljubljana coffee', snippet: 'coffee in Ljubljana' }] } });
+      if (u.includes('photon.komoot.io')) { await later(3000); return Response.json({ features: [] }); }
+      return new Response('no', { status: 503 });
+    };
+    const t0 = Date.now();
+    const r = await handle(new Request('https://search.flisk.si/api/search?q=coffee+ljubljana'), {}, { fetch, cache: null, soft: 20, placesWaitMs: 100 });
+    const j = await r.json();
+    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(j.web[0].title).toBe('Ljubljana coffee');
+    expect(j.places).toEqual([]);
+  });
+});
