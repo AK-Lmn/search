@@ -6,10 +6,11 @@
 //   GET /api/reverse      { place }                what is at ?lat=&lon=
 //   GET /api/overview     Server-Sent Events: the AI overview (steps, sources, streamed text) for ?q=
 //   POST /mcp             read-only MCP server (JSON-RPC 2.0): search_web, search_places, reverse_geocode, place_details
+//   GET /api/count        {"made": N}: the number of MCP tool calls so far (src/counter.js), read by GEL's endowment check
 //   GET /icon-512.png     the product icon (also /icon.svg and /favicon.ico)
 //   GET /opensearch.xml   the OpenSearch descriptor: a browser can add the site as its default search engine
 //   GET /api/details      { website, phone, hours, photos, ... }  for the place card (?osm=W1&name=&town=&lat=&lon=)
-// No database, no keys: free public sources, answers cached in the Cache API.
+// No database, no keys: free public sources, answers cached in the Cache API. The one thing kept is the count of MCP tool calls.
 import { searchWeb, cleanQuery, searxFrom } from './web.js';
 import { searchMore } from './more.js';
 import { searchPlaces, reversePlace, coord, tileFor } from './places.js';
@@ -19,9 +20,13 @@ import { placeDetails } from './details.js';
 import { overviewResponse } from './overview.js';
 import { handleMcp } from './mcp.js';
 import { searchProduct } from './mcp-tools.js';
-import { ICON_SVG, ICON_PNG_BASE64 } from './icon.js';
+import { ICON_SVG, FAVICON_ICO_BASE64, TOUCH_PNG_BASE64 } from './icon.js';
+import { ICON_512_PNG_BASE64 } from './icon-512.js';
 import { openSearchXml, OPENSEARCH_TYPE } from './opensearch.js';
-import { ICON_16_PNG_BASE64 } from './icon-16.js';
+import { guard } from './guard.js';
+import { addCall, CallCounter, totalCalls } from './counter.js';
+
+export { CallCounter };
 
 const origins = (env) => ({
   self: String(env.PUBLIC_ORIGIN || 'https://search.flisk.si').replace(/\/+$/, ''),
@@ -33,8 +38,9 @@ const origins = (env) => ({
 export const csp = ({ framedBy = 'https://analytics.flisk.si' } = {}) =>
   [
     "default-src 'none'",
-    "style-src 'unsafe-inline' https://fonts.googleapis.com",
-    'font-src https://fonts.gstatic.com',
+    "style-src 'unsafe-inline' https://flisk.si",
+    // Flisk Sans: its stylesheet comes from flisk.si, its font files from GitHub. flisk.si also serves the bar's fonts.
+    'font-src https://raw.githubusercontent.com https://flisk.si',
     "script-src 'unsafe-inline' https://flisk.si https://flisk.sh",
     "img-src 'self' data: https://flisk.si https://icons.duckduckgo.com https://tile.openstreetmap.org https://upload.wikimedia.org https://thumb.wikimedia.org https://sepiasearch.org https://games.flisk.si https://videos.flisk.si https://library.flisk.si",
     "connect-src 'self' https://analytics.flisk.si https://flisk.sh",
@@ -67,16 +73,24 @@ async function both(q, url, deps) {
   let timedOut = false;
   const slow = new Promise((resolve) => setTimeout(() => { timedOut = true; resolve([]); }, deps.placesWaitMs ?? PLACES_WAIT_MS));
   let sources = null;
+  let shownFor = '';
   const emptyMore = { images: [], library: [], videos: [], games: [] };
-  const [web, places, more] = await Promise.all([searchWeb(q, deps).then((r) => { sources = r.sources || null; return r.results || []; }), Promise.race([searchPlaces(q, { lat, lon, ...deps }).catch(() => []), slow]), searchMore(q, { fetch: deps.fetch }).catch(() => emptyMore)]);
-  return { web, places, more, slow: timedOut && !places.length, sources };
+  const [web, places, more] = await Promise.all([searchWeb(q, deps).then((r) => { sources = r.sources || null; shownFor = r.shownFor || ''; return r.results || []; }), Promise.race([searchPlaces(q, { lat, lon, ...deps }).catch(() => []), slow]), searchMore(q, { fetch: deps.fetch }).catch(() => emptyMore)]);
+  return { web, places, more, slow: timedOut && !places.length, sources, shownFor };
 }
 
 export async function handle(request, env = {}, deps = {}) {
+  // Bots, floods and the AI-overview route are settled before any source is called (see src/guard.js).
+  const refused = await guard(request, env);
+  if (refused) return refused;
   deps = { searx: searxFrom(env), ...deps };
   const url = new URL(request.url);
   const o = origins(env);
-  if (url.pathname === '/mcp') return handleMcp(request, searchProduct, deps);
+  if (url.pathname === '/mcp') {
+    // GEL's own checks (user agent "gel-...") are not someone using a tool.
+    const counts = env.COUNTER && deps.waitUntil && !request.headers.get('user-agent')?.startsWith('gel-');
+    return handleMcp(request, searchProduct, { ...deps, onCall: counts ? (tool) => deps.waitUntil(addCall(env.COUNTER, tool)) : undefined });
+  }
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
   const q = cleanQuery(url.searchParams.get('q'));
   switch (url.pathname) {
@@ -85,15 +99,19 @@ export async function handle(request, env = {}, deps = {}) {
       const lang = pickLang(request.headers.get('accept-language'), langParam);
       const explicit = LANGS.includes(langParam.toLowerCase().slice(0, 2));
       if (!q) return html(homePage({ ...o, lang, explicit }), { cacheSeconds: 300 });
-      const { web, places, more, slow } = await both(q, url, deps);
+      const { web, places, more, slow, shownFor } = await both(q, url, deps);
       const tile = places[0] ? tileFor(places[0].lat, places[0].lon, 15) : null;
-      return html(resultsPage({ q, tab: url.searchParams.get('tab') || 'all', web, places, more, slow, tile, lang, explicit, ...o }));
+      return html(resultsPage({ q, tab: url.searchParams.get('tab') || 'all', web, places, more, slow, shownFor, tile, lang, explicit, ...o }));
     }
     case '/embed':
       return html(embedPage({ q, ...o }), { framedBy: o.maps, cacheSeconds: q ? 0 : 300 });
     case '/api/search':
       if (!q) return json({ error: 'add ?q=' }, 400);
-      { const { web, places, more, sources } = await both(q, url, deps); return json({ q, web, places, ...more, ...(url.searchParams.get('debug') ? { sources } : {}) }); }
+      { const { web, places, more, sources, shownFor } = await both(q, url, deps); return json({ q, ...(shownFor ? { shownFor } : {}), web, places, ...more, ...(url.searchParams.get('debug') ? { sources } : {}) }); }
+    case '/api/count': {
+      const made = env.COUNTER ? await totalCalls(env.COUNTER) : undefined;
+      return made === undefined ? json({ error: 'Count unavailable' }, 503) : json({ made });
+    }
     case '/api/places': {
       if (!q) return json({ error: 'add ?q=' }, 400);
       return json({ q, places: await searchPlaces(q, { ...near(url), ...deps }) });
@@ -117,18 +135,43 @@ export async function handle(request, env = {}, deps = {}) {
     }
     case '/icon-512.png':
     case '/favicon.ico': // the PNG: browsers and the Claude directory read PNG data at this path
-      return new Response(request.method === 'HEAD' ? null : Uint8Array.from(atob(ICON_PNG_BASE64), (c) => c.charCodeAt(0)), { headers: { ...BASE_HEADERS, 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
-    case '/icon-16.png': // the search engine's icon in Dia, Chrome and Edge (they take only 16x16)
-      return new Response(request.method === 'HEAD' ? null : Uint8Array.from(atob(ICON_16_PNG_BASE64), (c) => c.charCodeAt(0)), { headers: { ...BASE_HEADERS, 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
+      return new Response(request.method === 'HEAD' ? null : Uint8Array.from(atob(ICON_512_PNG_BASE64), (c) => c.charCodeAt(0)), { headers: { ...BASE_HEADERS, 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
+    case '/icon-16.png': // the search engine's icon in Dia, Chrome and Edge (they take only 16x16): the 16x16 PNG inside the delivered favicon.ico
+      return new Response(request.method === 'HEAD' ? null : icoImage(FAVICON_ICO_BASE64, 16), { headers: { ...BASE_HEADERS, 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
+    case '/apple-touch-icon.png': // the phone icon
+      return new Response(request.method === 'HEAD' ? null : Uint8Array.from(atob(TOUCH_PNG_BASE64), (c) => c.charCodeAt(0)), { headers: { ...BASE_HEADERS, 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
     case '/opensearch.xml': // browsers read it to add search.flisk.si as a search engine (Dia, Chrome, Edge, Firefox)
       return new Response(request.method === 'HEAD' ? null : openSearchXml(o.self), { headers: { ...BASE_HEADERS, 'content-type': OPENSEARCH_TYPE, 'cache-control': 'public, max-age=86400' } });
     case '/icon.svg':
       return new Response(request.method === 'HEAD' ? null : ICON_SVG, { headers: { ...BASE_HEADERS, 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' } });
     case '/robots.txt':
-      return new Response('User-agent: *\nAllow: /$\nDisallow: /?\nDisallow: /api/\nDisallow: /embed\n', { headers: { 'content-type': 'text/plain' } });
+      // Only the home page is for indexing: /?q= pages, the JSON API, the embed and the MCP server are not. The named
+      // agents are the crawlers that flooded the free plan (Dec 2026) and that guard.js refuses by user agent anyway.
+      return new Response(
+        [
+          'User-agent: *',
+          'Allow: /$',
+          'Disallow: /*?',
+          'Disallow: /api/',
+          'Disallow: /embed',
+          'Disallow: /mcp',
+          '',
+          ...['GPTBot', 'ChatGPT-User', 'OAI-SearchBot', 'ClaudeBot', 'Claude-Web', 'anthropic-ai', 'CCBot', 'Bytespider', 'Amazonbot', 'PerplexityBot', 'Applebot-Extended', 'meta-externalagent', 'AhrefsBot', 'SemrushBot', 'MJ12bot', 'DotBot', 'PetalBot'].flatMap((a) => [`User-agent: ${a}`, 'Disallow: /', '']),
+        ].join('\n'),
+        { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=86400' } },
+      );
     default:
       return new Response('Not found', { status: 404, headers: { ...BASE_HEADERS, 'content-type': 'text/plain' } });
   }
+}
+
+/** One size from an .ico file. Its place is read from the file, because it moves when the icon changes. */
+function icoImage(base64, size) {
+  const ico = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)), view = new DataView(ico.buffer);
+  for (let at = 6; at < 6 + 16 * view.getUint16(4, true); at += 16) {
+    if (ico[at] === size) return ico.slice(view.getUint32(at + 12, true), view.getUint32(at + 12, true) + view.getUint32(at + 8, true));
+  }
+  throw new Error(`no ${size} px image in the icon`);
 }
 
 export default { fetch: (request, env, ctx) => handle(request, env, { waitUntil: (p) => ctx?.waitUntil?.(p) }) };

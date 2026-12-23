@@ -2,13 +2,35 @@ name = "flisk-search"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
 
-# search.flisk.si on the flisk.si zone. No database, no KV, no secrets: free sources, answers kept in the Cache API.
+# search.flisk.si on the flisk.si zone. No database, no KV, no secrets: free sources, answers kept in the Cache API. Only the count of MCP tool calls is stored (a Durable Object, below).
 routes = [{ pattern = "search.flisk.si", custom_domain = true }]
+
+# The answers to a Claude session's two opening questions, as files (see test/mcp-lists.test.js). Cloudflare serves files without
+# running the Worker, so they do not use the free plan's daily requests. A redirect rule on the zone sends clients there.
+[assets]
+directory = "./public"
+
+# Bots: src/guard.js gives one address more than 60 requests a minute a 429. The binding counts per data centre and
+# keeps no storage (available on Workers Free), so it stops one loud IP. A spread-out flood has to be stopped earlier,
+# in the dashboard (Security > Bots: Bot Fight Mode, Block AI bots; Security > WAF: a rate limiting rule on /api/*).
+[[ratelimits]]
+name = "RATE"
+namespace_id = "1001"
+simple = { limit = 60, period = 60 }
 
 # Workers AI writes the AI overview (no key). The free 10,000 neurons a day are shared with the account's other
 # Workers, chat.flisk.si included; overviews are cached 6 hours per query to spend as little as possible.
 [ai]
 binding = "AI"
+
+# The count of MCP tool calls (src/counter.js), numbers only. Deploy creates the object.
+[[durable_objects.bindings]]
+name = "COUNTER"
+class_name = "CallCounter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CallCounter"]
 
 [vars]
 PUBLIC_ORIGIN = "https://search.flisk.si"
