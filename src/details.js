@@ -12,7 +12,7 @@ const TIMEOUT_MS = 5000;
 const MAX_PAGE_BYTES = 600_000;
 const MAX_PHOTOS = 8;
 
-const clip = (s, n) => String(s ?? '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+const clip = (s, n) => String(s ?? '').split("<").map((part, i) => (!i ? part : /^[\s\d=-]/.test(part) ? "<" + part : ' ' + part.slice(part.indexOf(">") + 1))).join("").replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 const fold = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const squash = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, '');
 
@@ -92,7 +92,7 @@ const firstImage = (img) => {
 export function readSite(html, base) {
   const out = { phone: '', hours: '', image: '', images: [], description: '', email: '' };
   const nodes = [];
-  for (const m of String(html).matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+  for (const m of String(html).matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)) {
     try {
       const j = JSON.parse(m[1].trim());
       const walk = (x) => {
