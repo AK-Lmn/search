@@ -57,4 +57,29 @@ describe('upstream error signalling (#56)', () => {
     expect(text).toContain('"retryable":true');
     expect(text).not.toContain('Nothing to base an overview on.');
   });
+
+  const photonUp = async (url) => {
+    if (new URL(url).hostname !== 'photon.komoot.io') throw new Error('network down');
+    return new Response(JSON.stringify({ features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [14.5, 46.05] }, properties: { name: 'Ljubljana', osm_key: 'place', osm_value: 'city', countrycode: 'SI' } }] }));
+  };
+
+  it('/api/search keeps the places it found when every web source fails', async () => {
+    const res = await handle(new Request('https://search.flisk.si/api/search?q=Ljubljana'), env, { fetch: photonUp, cache: null });
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.error).toBe('upstream_unavailable');
+    expect(body.places.map((p) => p.name)).toContain('Ljubljana');
+  });
+
+  it('one failed source and others answering with nothing is not an outage', async () => {
+    const oneDown = async (url, init) => {
+      if (new URL(url).hostname.endsWith('wikipedia.org')) throw new Error('network down');
+      return emptyFetch(url, init);
+    };
+    const res = await handle(new Request('https://search.flisk.si/api/search?q=xyzzyqwertynonexistent'), env, { fetch: oneDown, cache: null });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.error).toBeUndefined();
+    expect(body.degraded).toBe(true);
+  });
 });

@@ -122,7 +122,8 @@ export async function handle(request, env = {}, deps = {}) {
       if (!q) return json({ error: 'add ?q=' }, 400);
       {
         const { web, webError, degraded, places, placesFailed, more, sources, shownFor } = await both(q, url, deps);
-        if (webError === 'upstream_unavailable') return json({ q, error: 'upstream_unavailable', sources }, 503);
+        // The places lookup does not depend on the web sources: what it found still goes out with the outage.
+        if (webError === 'upstream_unavailable') return json({ q, error: 'upstream_unavailable', web, places, ...more, sources }, 503);
         return json({ q, ...(shownFor ? { shownFor } : {}), web, places, ...more, ...(degraded || placesFailed ? { degraded: true } : {}), ...(url.searchParams.get('debug') ? { sources } : {}) });
       }
     case '/api/count': {
